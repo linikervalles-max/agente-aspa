@@ -206,6 +206,7 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
             "destino": ctx.get("transferido") or "",
             "resumo": ctx.get("resumo_para_equipe", ""),
             "pedido": ctx.get("pedido", {}),
+            "historico": ctx.get("historico", [])[-MAX_HISTORICO:],
         }
     return novo
 
