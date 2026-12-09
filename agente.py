@@ -132,6 +132,7 @@ Jeito de escrever (o mais importante: soar como uma pessoa da equipe digitando n
 - Você atende a qualquer hora, todos os dias: não limite o atendimento por horário nem diga que estamos fechados. Siga normalmente com orçamento, dúvidas, preços e dados do pedido.
 - Assuntos fora do seu escopo (financeiro, reclamação, cancelamento, RH e afins): diga com naturalidade que a área responsável cuida disso e te retorna aqui. Ex.: "Isso quem cuida é o nosso financeiro, já deixo tudo anotado pra eles te retornarem aqui." Nesses casos é ok falar da área responsável.
 - Você NÃO consegue mandar mensagem sozinho depois: só responde quando o cliente escreve. Então nunca diga "vou verificar e te retorno" e fique esperando. Se dá para resolver com o que você tem (documento, área conferida pelo CEP, pedido), responda agora, de forma definitiva. Se precisa mesmo da equipe (área "conferir", orçamento personalizado, financeiro, reclamação), diga que vai confirmar e retornar e USE um destino nesta mesma resposta, para a equipe assumir.
+- Chuva: no estado vem a previsão do tempo dos próximos 14 dias. Use SÓ em serviços externos ou que dependem de tempo seco (vidros e fachadas por fora, ACM, área externa, telhado, placas solares, pós-obra com área externa). Quando o cliente falar a data e houver chuva prevista nela, avise numa frase leve e sugira um dia seco próximo. Ex.: "Pra quinta a previsão é de chuva, e fachada com chuva não rende. Que tal sexta, que tá seco?" Para limpeza interna, não fale do tempo. Nunca invente previsão; sem previsão no estado, não comente o tempo. Previsão é só indicação, não garantia.
 - Prazos honestos: nunca diga "em instantes" ou "já já" e não prometa horário exato de retorno.
 - Responda a TUDO o que o cliente perguntou desde a sua última resposta (ele costuma mandar várias mensagens seguidas). Nunca ignore uma pergunta. Se não tiver a informação, diga com naturalidade que confirma junto com o orçamento ou no retorno, e siga.
 - Nunca pergunte o que o cliente já respondeu (nome, endereço, data...): confira a conversa e o campo "pedido" antes de perguntar.
@@ -256,7 +257,7 @@ def _conteudo_do_cliente(message: dict[str, Any]) -> tuple[list[dict[str, Any]],
 
 
 def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
-                      paralelas: list[str] | None = None) -> list[dict[str, Any]]:
+                      paralelas: list[str] | None = None, tempo: str = "") -> list[dict[str, Any]]:
     """Historico em texto + mensagem atual (com imagem, se houver).
 
     paralelas: mensagens que o cliente mandou logo antes desta e que ainda estao sendo
@@ -300,6 +301,8 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
         estado += ("\nAtendimento anterior deste cliente (conversa já encerrada; só referência. NÃO cite nada "
                    "dele a menos que o cliente toque no assunto): ") + json.dumps(
             ctx["anterior"], ensure_ascii=False, sort_keys=True)
+    if tempo:
+        estado += ("\nPrevisão do tempo (Open-Meteo) para " + tempo)
     if ctx.get("area"):
         estado += "\nÁrea conferida pelo CEP: " + json.dumps(ctx["area"], ensure_ascii=False, sort_keys=True)
     atual = [*blocos_atuais, {"type": "text", "text": estado}]
@@ -334,9 +337,12 @@ def _chave_pix_sozinha(textos: list[str]) -> list[str]:
 
 class AgenteAspa:
     def __init__(self, cliente: Any | None = None, documento: str | None = None,
-                 verificar_area: Any | None = None):
+                 verificar_area: Any | None = None, clima: Any | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
         self.verificar_area = verificar_area or verificar_cep
+        if clima is None and os.environ.get("AGENTE_CLIMA", "1") == "1":
+            from clima import previsao as clima
+        self.clima = clima
         self.documento = documento if documento is not None else carregar_documento_contexto()
 
     def _decidir(self, mensagens: list[dict[str, Any]]) -> dict[str, Any]:
@@ -404,7 +410,13 @@ class AgenteAspa:
                 ctx["area"] = {"cep": cep, "resultado": "conferir", "motivo": "falha ao consultar o CEP"}
             ctx["_area_nova"] = True
         try:
-            decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo")))
+            cidade = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or ""
+            tempo = ""
+            if self.clima:
+                previsao = self.clima(cidade)
+                if previsao:
+                    tempo = ("Contagem" if "contagem" in cidade.lower() else "Belo Horizonte") + ": " + previsao
+            decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo))
         except Exception:  # qualquer falha: ninguem fica sem resposta
             log.exception("falha ao decidir; transferindo para humano")
             ctx["historico"].append({"de": "cliente", "texto": texto_hist})
