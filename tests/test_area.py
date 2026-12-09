@@ -41,8 +41,8 @@ def test_ponto_no_poligono():
 
 def test_sem_coordenada_usa_bairros():
     assert classificar_endereco("Belo Horizonte", "Funcionários", None, AREAS)["resultado"] == "nossa"
-    assert classificar_endereco("Belo Horizonte", "Sion", None, AREAS)["resultado"] == "conferir"
-    assert classificar_endereco("Belo Horizonte", "Santa Efigênia", None, AREAS)["resultado"] == "conferir"
+    assert classificar_endereco("Belo Horizonte", "Sion", None, AREAS)["resultado"] == "nossa"
+    assert classificar_endereco("Belo Horizonte", "Santa Efigênia", None, AREAS)["resultado"] == "nossa"
     r = classificar_endereco("Belo Horizonte", "Gutierrez", None, AREAS)
     assert (r["resultado"], r["unidade"]) == ("outra_unidade", "Maria Brasileira Buritis")
     assert classificar_endereco("Belo Horizonte", "Barreiro", None, AREAS)["resultado"] == "neutra"
@@ -105,9 +105,9 @@ def test_mapa_real_outras_unidades():
     assert _bh(-44.0280, -19.9760) == "neutra"  # Barreiro: sem demarcação
 
 
-def test_mapa_real_belvedere_fica_para_conferir():
-    assert _bh(-43.9440, -19.9760) == "conferir"  # Belvedere
-    assert _bh(-43.9330, -19.9530) == "conferir"  # Sion
+def test_mapa_real_belvedere_e_nosso():
+    assert _bh(-43.9440, -19.9760) == "nossa"  # Belvedere
+    assert _bh(-43.9330, -19.9530) == "nossa"  # Sion
 
 
 def test_cep_usa_bairro_dos_correios(monkeypatch):

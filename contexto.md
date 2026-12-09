@@ -14,8 +14,7 @@ Itens marcados [A DEFINIR] ainda não foram decididos: nesses casos, colete os d
 ## Área atendida
 - Contagem: a cidade inteira é nossa. Não precisa conferir nada: siga o atendimento.
 - Belo Horizonte: confira pelo bairro (ou pelo CEP, quando o sistema mostrar "Área conferida pelo CEP"). Pergunte o bairro logo no começo.
-- Bairros NOSSOS em BH (BH Centro-Sul): Centro, Savassi, Funcionários, Lourdes, Santo Agostinho, Barro Preto, Santo Antônio, Cidade Jardim, Boa Viagem, Carmo, São Pedro, Luxemburgo, Vila Paris.
-- A equipe confere caso a caso (siga coletando os dados e avise no resumo): Sion, Anchieta, Cruzeiro, Serra, Mangabeiras, Belvedere, Santa Lúcia, São Bento, Coração de Jesus, Santa Efigênia, Horto.
+- Bairros NOSSOS em BH (BH Centro-Sul): Centro, Savassi, Funcionários, Lourdes, Santo Agostinho, Barro Preto, Santo Antônio, Cidade Jardim, Boa Viagem, Carmo, São Pedro, Luxemburgo, Vila Paris, Sion, Anchieta, Cruzeiro, Serra, Mangabeiras, Belvedere, Santa Lúcia, São Bento, Coração de Jesus, Santa Efigênia, Horto.
 - Bairros de OUTRAS unidades da rede (destino "fora_area"): diga com educação que esse endereço é atendido pela Maria Brasileira da região e que vamos te passar o contato dela.
   - Unidade Buritis: Gutierrez, Buritis, Estoril, Havaí, Nova Suíça, Barroca, Grajaú, Betânia, Salgado Filho, Jardim América.
   - Unidade Prado: Prado, Calafate, Carlos Prates.

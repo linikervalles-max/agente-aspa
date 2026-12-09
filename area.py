@@ -39,8 +39,8 @@ def _lista(var: str, padrao: str) -> list[str]:
     return [n.strip() for n in os.environ.get(var, padrao).split("|") if n.strip()]
 
 
-NOMES_NOSSOS = _lista("AGENTE_AREAS_NOSSAS", "centro, belo horizonte|contagem, mg")
-NOMES_CONFERIR = _lista("AGENTE_AREAS_CONFERIR", "belvedere, belo horizonte")
+NOMES_NOSSOS = _lista("AGENTE_AREAS_NOSSAS", "centro, belo horizonte|contagem, mg|belvedere, belo horizonte")
+NOMES_CONFERIR = _lista("AGENTE_AREAS_CONFERIR", "")
 TEMPO_CEP_S = float(os.environ.get("AGENTE_TEMPO_CEP_S", "3"))
 
 # Reserva para quando o CEP nao tem coordenada (lista aprovada em 05/12/2026).
@@ -49,9 +49,11 @@ TEMPO_CEP_S = float(os.environ.get("AGENTE_TEMPO_CEP_S", "3"))
 BAIRROS_BH_NOSSOS = [
     "centro", "savassi", "funcionarios", "lourdes", "santo agostinho", "barro preto",
     "santo antonio", "cidade jardim", "boa viagem", "carmo", "sao pedro", "luxemburgo", "vila paris",
+    # area "Belvedere" do mapa + divisas: nossas (De, 09/12/2026)
+    "belvedere", "sion", "serra", "santa lucia", "anchieta", "cruzeiro", "mangabeiras",
+    "sao bento", "coracao de jesus", "santa efigenia", "horto",
 ]
-BAIRROS_BH_CONFERIR = ["belvedere", "sion", "serra", "santa lucia", "anchieta", "cruzeiro", "mangabeiras",
-                       "sao bento", "coracao de jesus", "santa efigenia", "horto"]
+BAIRROS_BH_CONFERIR: list[str] = []
 BAIRROS_BH_UNIDADE = {
     **dict.fromkeys(["gutierrez", "buritis", "estoril", "havai", "nova suica", "barroca", "grajau",
                      "betania", "salgado filho", "jardim america"], "Buritis"),
