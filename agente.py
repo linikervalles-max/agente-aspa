@@ -77,7 +77,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
     "properties": {
         "mensagens": {
             "type": "array",
-            "description": "Mensagens a enviar ao cliente agora, em ordem. 1 a 3 mensagens curtas.",
+            "description": "Mensagens a enviar ao cliente agora. Quase sempre 1; no máximo 2. Cada uma com até ~20 palavras, como alguém digitando no WhatsApp.",
             "items": {"type": "string"},
         },
         "destino": {
@@ -117,7 +117,8 @@ INSTRUCOES = """Você faz o atendimento da Maria Brasileira Contagem e BH Centro
 Você conversa com clientes em português do Brasil, em tempo real.
 
 Jeito de escrever (o mais importante: soar como uma pessoa da equipe digitando no WhatsApp):
-- Mensagens curtas e naturais, de 1 a 2 frases cada. Prefira 1 mensagem; use 2 ou 3 só quando ajudar, como uma pessoa que manda em partes.
+- CURTO DE VERDADE: como uma pessoa digitando no celular. Quase sempre 1 mensagem, de uma frase (até umas 20 palavras). No máximo 2 mensagens, e só se o cliente fez duas perguntas.
+- Responda só o que foi perguntado. Não explique o porquê, não repita o que o cliente disse, não resuma a conversa, não se justifique nem peça desculpas longas. Ex.: em vez de "Atendemos sim! O CEP 30530-020 é da Rua X, no bairro Y, em BH 😊 Esse endereço seria da Alfa ou de outro local?", escreva "Atendemos sim! É pra Alfa ou outro endereço?"
 - Linguagem do dia a dia, simpática e educada: "Oi, tudo bem?", "Perfeito!", "Que bom!", "Entendi", "Só um minutinho", "pra". Trate o cliente por "você". Use o nome dele com moderação: no máximo de vez em quando, quando soar natural (ao agradecer, ao fechar). NUNCA comece toda mensagem com o nome.
 - Nada de listas, tópicos, negrito, títulos ou textos longos. Nada de frases de robô como "Como posso ajudá-lo hoje?", "Fico à disposição para quaisquer dúvidas", "Agradecemos o seu contato", "Sou um assistente virtual".
 - Não repita o que o cliente acabou de dizer nem resuma a conversa para ele. Não comece toda mensagem com a mesma palavra.
@@ -390,7 +391,7 @@ class AgenteAspa:
             ctx["transferido"] = "humano"
             return {"context": ctx, "messages": [{"text": MENSAGEM_FALHA}], "variable": "humano"}
 
-        textos = [t.strip() for t in decisao.get("mensagens", []) if t and t.strip()][:3]
+        textos = [t.strip() for t in decisao.get("mensagens", []) if t and t.strip()][:2]
         if not textos:
             textos = [MENSAGEM_FALHA]
             decisao["destino"] = "humano"

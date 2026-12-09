@@ -84,10 +84,10 @@ def test_foto_vai_como_imagem():
     assert blocos[0] == {"type": "image", "source": {"type": "url", "url": "https://x/f.jpg"}}
 
 
-def test_no_maximo_tres_mensagens_e_destino_invalido_ignorado():
+def test_no_maximo_duas_mensagens_e_destino_invalido_ignorado():
     cli = ClienteFalso([decisao(["1", "2", "3", "4"], "inventado")])
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Oi"))
-    assert len(out["messages"]) == 3
+    assert len(out["messages"]) == 2
     assert "variable" not in out
 
 
