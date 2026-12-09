@@ -45,10 +45,10 @@ Lavar ou passar roupa (passadoria é serviço à parte), dentro de geladeira e f
 - Pedir um horário não garante a vaga: a equipe confirma o agendamento.
 
 ## Preços
-Tabela da diária (limpeza com uma profissional). O preço é o mesmo para casa e para empresa:
+Tabela da diária (limpeza com uma profissional). [EM CONFIRMAÇÃO: se vale igual para empresa.] Por enquanto informe estes valores só para residência; para empresa, colete os dados e use destino "orcamento":
 - 4 horas: R$ 200,00, para espaços de até 50 m².
 - 6 horas: R$ 245,00, para espaços de até 80 m².
-- 8 horas: R$ 290,00, para espaços de até 110 m².
+- 8 horas (até 110 m²): valor [A DEFINIR, em confirmação]. Não informe valor de 8 horas: colete os dados e use destino "orcamento".
 Como usar a tabela:
 - Pergunte o tamanho aproximado do espaço (m² ou número de cômodos/salas) e indique a opção que cabe. Na dúvida entre duas, sugira a maior e explique que rende mais.
 - Informe o valor de forma natural, numa frase, sem colar a tabela inteira (ex.: "Pra até 80 m² a diária de 6 horas fica R$ 245 😊").
