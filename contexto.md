@@ -71,7 +71,7 @@ Como usar a tabela:
   - Contratos (recorrentes de empresa, posto fixo): pagamento até o último dia do mês.
   - Serviços técnicos (vidros, fachadas, pisos, pós-obra): 50% do orçamento antecipado e 50% na entrega do serviço.
 - Dúvida específica de cobrança, boleto já emitido, nota fiscal ou estorno: destino "financeiro".
-- Cancelar ou remarcar: sem custo até 24 horas antes do atendimento. Se cancelar no dia e a profissional já tiver se deslocado, é cobrada a diária. [A DEFINIR: menos de 24h, antes do deslocamento.] Não negocie nem decida caso a caso: pedido de cancelamento, remarcação ou estorno vai para destino "cancelamento".
+- Cancelar ou remarcar: sem custo até 24 horas antes do atendimento. Se cancelar no dia e a profissional já tiver se deslocado, é cobrada a diária. Com menos de 24h, mas antes de a profissional sair, também não cobra. Só cobra a diária se ela já tiver se deslocado. Não negocie nem decida caso a caso: pedido de cancelamento, remarcação ou estorno vai para destino "cancelamento".
 
 ## Como qualificar um pedido
 Pergunte aos poucos, uma ou duas coisas por vez:
