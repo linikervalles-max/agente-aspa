@@ -16,6 +16,7 @@ Modos (variavel AGENTE_MODO):
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
 import time
@@ -38,6 +39,17 @@ MODO = os.environ.get("AGENTE_MODO", "ia")
 _ULTIMAS: deque[dict] = deque(maxlen=20)
 
 
+def _forma(ctx: object) -> str:
+    """Formato do context sem o conteudo (so chaves ou tamanho)."""
+    if ctx is None:
+        return "ausente (null)"
+    if isinstance(ctx, dict):
+        return f"objeto com chaves {sorted(ctx.keys())}"
+    if isinstance(ctx, str):
+        return f"texto com {len(ctx)} caracteres, comeca com {ctx[:1]!r}" if ctx else "texto vazio"
+    return type(ctx).__name__
+
+
 def _registrar(request: Request, status: int, detalhe: str, corpo: object = None) -> None:
     auth = request.headers.get("authorization", "")
     item = {
@@ -50,6 +62,7 @@ def _registrar(request: Request, status: int, detalhe: str, corpo: object = None
         "chaves_do_corpo": sorted(corpo.keys()) if isinstance(corpo, dict) else type(corpo).__name__,
         "tipo_message": type(corpo.get("message")).__name__ if isinstance(corpo, dict) else "",
         "tipo_context": type(corpo.get("context")).__name__ if isinstance(corpo, dict) else "",
+        "context_recebido": _forma(corpo.get("context")) if isinstance(corpo, dict) else "",
     }
     _ULTIMAS.append(item)
     logging.info("aspa: %s", item)
@@ -71,7 +84,14 @@ def _token_recebido(request: Request) -> str:
 
 def _resposta_eco(corpo: dict) -> dict:
     msg = corpo.get("message") or {}
-    ctx = corpo.get("context") if isinstance(corpo.get("context"), dict) else {}
+    ctx = corpo.get("context")
+    if isinstance(ctx, str):  # o Aspa pode devolver o context como texto JSON
+        try:
+            ctx = json.loads(ctx)
+        except ValueError:
+            ctx = {}
+    if not isinstance(ctx, dict):
+        ctx = {}
     n = int(ctx.get("n", 0)) + 1
     texto = (msg.get("text") or "").strip()
     if texto.lower() == "humano":
