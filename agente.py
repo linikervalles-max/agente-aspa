@@ -318,6 +318,8 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
         estado += ("\nAtendimento anterior deste cliente (conversa já encerrada; só referência. NÃO cite nada "
                    "dele a menos que o cliente toque no assunto): ") + json.dumps(
             ctx["anterior"], ensure_ascii=False, sort_keys=True)
+    if not os.environ.get("GOOGLE_MAPS_KEY"):
+        estado += "\nGoogle Maps DESLIGADO: deixe consulta_mapa.tipo vazio e responda sem ele."
     if mapa:
         estado += ("\nResultado do Google Maps (já consultado; agora responda usando isso, sem pedir nova consulta): " + mapa)
     if tempo:
