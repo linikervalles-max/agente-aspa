@@ -20,8 +20,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+import uuid
+
 import anthropic
 
+import registro
 from area import achar_cep, verificar_cep
 
 log = logging.getLogger("agente_aspa")
@@ -173,7 +176,8 @@ def carregar_documento_contexto() -> str:
 
 
 def _contexto_inicial(phone: str) -> dict[str, Any]:
-    return {"v": CONTEXTO_VERSAO, "phone": phone, "historico": [], "pedido": {}}
+    return {"v": CONTEXTO_VERSAO, "phone": phone, "historico": [], "pedido": {},
+            "conversa_id": uuid.uuid4().hex}
 
 
 def ler_contexto(bruto: Any, phone: str) -> dict[str, Any]:
@@ -186,6 +190,7 @@ def ler_contexto(bruto: Any, phone: str) -> dict[str, Any]:
     if isinstance(bruto, dict) and bruto.get("v") == CONTEXTO_VERSAO:
         bruto.setdefault("historico", [])
         bruto.setdefault("pedido", {})
+        bruto.setdefault("conversa_id", uuid.uuid4().hex)
         return bruto
     return _contexto_inicial(phone)
 
@@ -306,6 +311,16 @@ class AgenteAspa:
         return json.loads(texto)
 
     def processar(self, corpo: dict[str, Any]) -> dict[str, Any]:
+        saida = self._processar(corpo)
+        ctx = saida.get("context") or {}
+        cliente = (corpo.get("message") or {})
+        novas = [{"de": "cliente", "texto": ctx.get("_ultimo_cliente", cliente.get("text") or "")}]
+        novas += [{"de": "agente", "texto": m.get("text", "")} for m in saida.get("messages", [])]
+        ctx.pop("_ultimo_cliente", None)
+        registro.gravar(ctx, novas)
+        return saida
+
+    def _processar(self, corpo: dict[str, Any]) -> dict[str, Any]:
         inicio = time.monotonic()
         phone = str(corpo.get("phone") or "")
         message = corpo.get("message") or {}
@@ -316,10 +331,12 @@ class AgenteAspa:
         if (message.get("type") or "").lower() == "audio":
             # Transcricao de audio fica para a proxima versao.
             ctx["historico"].append({"de": "cliente", "texto": "[áudio]"})
+            ctx["_ultimo_cliente"] = "[áudio]"
             ctx["historico"].append({"de": "agente", "texto": MENSAGEM_AUDIO})
             return {"context": ctx, "messages": [{"text": MENSAGEM_AUDIO}]}
 
         blocos, texto_hist = _conteudo_do_cliente(message)
+        ctx["_ultimo_cliente"] = texto_hist
         cep = achar_cep(message.get("text") or "")
         if cep and cep != (ctx.get("area") or {}).get("cep"):
             try:

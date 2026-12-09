@@ -23,7 +23,13 @@ import threading
 import time
 from collections import deque
 
+import base64
+import html
+
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
+
+import registro
 from fastapi.concurrency import run_in_threadpool
 
 from agente import MENSAGEM_FALHA, AgenteAspa
@@ -171,3 +177,59 @@ async def aspa(request: Request) -> dict:
     if _ULTIMAS:
         _ULTIMAS[-1]["variable_devolvida"] = saida.get("variable") or "(nenhuma, agente continua)"
     return saida
+
+
+# ---------------------------------------------------------------- painel de conversas
+# Abre no navegador: /conversas. Pede usuario e senha (qualquer usuario + PAINEL_SENHA).
+PAINEL_SENHA = os.environ.get("PAINEL_SENHA", "")
+
+
+def _checar_painel(request: Request) -> None:
+    auth = request.headers.get("authorization", "")
+    ok = False
+    if PAINEL_SENHA and auth.lower().startswith("basic "):
+        try:
+            _, _, senha = base64.b64decode(auth[6:]).decode().partition(":")
+            ok = hmac.compare_digest(senha, PAINEL_SENHA)
+        except Exception:
+            ok = False
+    if not ok:
+        raise HTTPException(status_code=401, detail="senha", headers={"WWW-Authenticate": 'Basic realm="conversas"'})
+
+
+def _pagina(titulo: str, corpo: str) -> HTMLResponse:
+    return HTMLResponse(f"""<!doctype html><html lang="pt-br"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(titulo)}</title>
+<style>body{{font-family:system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#222}}
+table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid #ddd;padding:6px;text-align:left;vertical-align:top;font-size:14px}}
+.c{{background:#f1f1f1;border-radius:8px;padding:8px 10px;margin:6px 0;max-width:75%}}
+.a{{background:#e5f4e4;border-radius:8px;padding:8px 10px;margin:6px 0 6px auto;max-width:75%}}
+small{{color:#777}} a{{color:#1a6b35}}</style><h2>{html.escape(titulo)}</h2>{corpo}</html>""")
+
+
+@app.get("/conversas", response_class=HTMLResponse)
+def conversas(request: Request, tel: str = "") -> HTMLResponse:
+    _checar_painel(request)
+    if not registro.ligado():
+        return _pagina("Conversas", "<p>Banco não configurado (falta DATABASE_URL).</p>")
+    linhas = []
+    for c in registro.listar(100, tel):
+        linhas.append(
+            f"<tr><td><a href='/conversas/{html.escape(c['id'])}'>{c['atualizado']:%d/%m %H:%M}</a></td>"
+            f"<td>{html.escape(c['phone'])}</td><td>{c['mensagens']}</td>"
+            f"<td>{html.escape(c['destino'] or 'em andamento')}</td><td>{html.escape(c['resumo'])}</td></tr>")
+    busca = ("<form><input name='tel' placeholder='filtrar por telefone' value='" + html.escape(tel)
+             + "'> <button>Filtrar</button></form><br>")
+    tabela = ("<table><tr><th>Última msg (UTC)</th><th>Telefone</th><th>Msgs</th><th>Destino</th><th>Resumo</th></tr>"
+              + "".join(linhas) + "</table>")
+    return _pagina("Conversas do agente", busca + tabela)
+
+
+@app.get("/conversas/{conversa_id}", response_class=HTMLResponse)
+def conversa(request: Request, conversa_id: str) -> HTMLResponse:
+    _checar_painel(request)
+    msgs = registro.mensagens_da_conversa(conversa_id)
+    corpo = "".join(
+        f"<div class='{'a' if m['de'] == 'agente' else 'c'}'>{html.escape(m['texto'])}<br>"
+        f"<small>{m['quando']:%d/%m %H:%M} UTC</small></div>" for m in msgs) or "<p>Sem mensagens.</p>"
+    return _pagina("Conversa", "<p><a href='/conversas'>← voltar</a></p>" + corpo)

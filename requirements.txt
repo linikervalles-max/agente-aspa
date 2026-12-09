@@ -4,3 +4,4 @@ uvicorn>=0.30
 # testes
 pytest
 httpx
+psycopg[binary]>=3.2

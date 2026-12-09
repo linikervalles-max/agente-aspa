@@ -63,6 +63,13 @@ vira coordenada (BrasilAPI) e é testado contra os polígonos do mapa da rede em
 confere. Para mudar sem mexer no código: variáveis `AGENTE_AREAS_NOSSAS` e
 `AGENTE_AREAS_CONFERIR` (nomes separados por "|").
 
+## Registro das conversas (Postgres)
+
+Com `DATABASE_URL` configurada (Railway: botão "+ New" > Database > PostgreSQL, depois
+ligar a variável ao serviço), cada mensagem do cliente e do agente fica gravada nas
+tabelas `conversas` e `mensagens`, em segundo plano, sem atrasar a resposta.
+Painel: `/conversas` no navegador, com a senha da variável `PAINEL_SENHA`.
+
 ## Falta para o piloto
 
 1. Respostas do Aspa: tempo limite da chamada, mensagens em sequência, como o atendente vê o resumo.
