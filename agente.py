@@ -33,7 +33,7 @@ log = logging.getLogger("agente_aspa")
 MODELO = os.environ.get("AGENTE_MODELO", "claude-opus-5-5")
 ESFORCO = os.environ.get("AGENTE_ESFORCO", "medium")  # medium: texto mais natural; "low" se precisar de mais velocidade
 TEMPO_MAXIMO_S = float(os.environ.get("AGENTE_TEMPO_MAXIMO_S", "25"))
-AREA_VERSAO = 2  # aumente quando a regra de area mudar: CEPs ja consultados sao conferidos de novo
+AREA_VERSAO = 3  # aumente quando a regra de area mudar: CEPs ja consultados sao conferidos de novo
 PROMESSA_DE_RETORNO = re.compile(
     r"\b(vou|vamos|deixa eu|já vou)\s+(verificar|conferir|confirmar|checar|ver|olhar|consultar|reconfirmar)\b"
     r"|\bte (retorno|aviso|dou (um )?retorno)\b|\bretorno aqui\b", re.IGNORECASE)
@@ -162,7 +162,7 @@ Regras:
 - Área: peça o CEP do endereço do serviço logo no começo do orçamento. O sistema confere o CEP e mostra o resultado em "Área conferida pelo CEP":
   - "nossa": diga que atendemos e siga normalmente.
   - "neutra": atendemos também, mas não prometa "sem custo de passagem": se o endereço for distante, avise que pode haver diferença na passagem, conforme o documento.
-  - "outra_unidade": use destino "fora_area" e explique com educação que outra unidade da rede atende aquele endereço.
+  - "outra_unidade": responda NA HORA, sem "vou conferir": explique com educação que esse endereço é atendido por outra unidade da Maria Brasileira e passe o telefone dela (seção "Área atendida" do documento). Se vierem duas unidades (ex.: "Prado ou Pampulha"), passe os dois contatos. Use destino "fora_area".
   - "conferir": NUNCA diga que atendemos nem que não atendemos. Diga com naturalidade que vai confirmar se o endereço fica na nossa área ou na de outra unidade da rede e retorna aqui; siga coletando os dados e avise no resumo_para_equipe que a área precisa ser conferida (com o motivo).
   - Sem resultado de CEP, não afirme que atendemos um bairro que não esteja na lista de bairros nossos do documento.
   - Nunca fale de custo de passagem (nem para dizer que não tem) a não ser que o cliente pergunte ou a área seja neutra e distante.

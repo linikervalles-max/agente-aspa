@@ -46,7 +46,7 @@ def test_sem_coordenada_usa_bairros():
     r = classificar_endereco("Belo Horizonte", "Gutierrez", None, AREAS)
     assert (r["resultado"], r["unidade"]) == ("outra_unidade", "Maria Brasileira Buritis")
     assert classificar_endereco("Belo Horizonte", "Barreiro", None, AREAS)["resultado"] == "neutra"
-    assert classificar_endereco("Belo Horizonte", "Jardim Montanhês", None, AREAS)["resultado"] == "conferir"
+    assert classificar_endereco("Belo Horizonte", "Bairro Que Nao Existe", None, AREAS)["resultado"] == "conferir"
     assert classificar_endereco("Betim", "Centro", None, AREAS)["resultado"] == "conferir"
 
 
@@ -121,6 +121,6 @@ def test_cep_usa_bairro_dos_correios(monkeypatch):
 
 def test_bairro_de_regional_de_outra_unidade_nunca_vira_nosso():
     r = classificar_endereco("Belo Horizonte", "João Pinheiro", None, areas_do_mapa())
-    assert r["resultado"] == "conferir" and "Prado" in r["motivo"]
+    assert r["resultado"] == "outra_unidade" and "Prado" in r["unidade"]
     r = classificar_endereco("Belo Horizonte", "João Pinheiro", (-43.993, -19.909), areas_do_mapa())
     assert r["resultado"] == "outra_unidade"

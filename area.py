@@ -280,8 +280,9 @@ def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
                     nome = dentro[0]["nome"].strip().replace(", Belo Horizonte, MG", "").replace(", Belo Horizonte", "")
                     return {"resultado": "outra_unidade", "unidade": f"Maria Brasileira {nome}",
                             "motivo": f"bairro {bairro}, regional {regional}, dentro da área de {dentro[0]['nome'].strip()}"}
-            return {"resultado": "conferir", "unidade": "",
-                    "motivo": f"bairro {bairro}, regional {regional}: provavelmente da unidade {UNIDADES_PROVAVEIS[regional]}; a equipe confere"}
+            unidade = UNIDADES_PROVAVEIS[regional]
+            return {"resultado": "outra_unidade", "unidade": f"Maria Brasileira {unidade}",
+                    "motivo": f"bairro {bairro}, regional {regional}, atendida pela unidade {unidade} (não é área nossa)"}
 
 
     if ponto and areas:
