@@ -65,7 +65,7 @@ Como usar a tabela:
 - Desconto, negociação, contrato mensal ou valor fora desta lista: destino "orcamento".
 
 ## Pagamento e cancelamento
-- Formas de pagamento: [A DEFINIR]. Para qualquer dúvida de pagamento, destino "financeiro".
+- Formas de pagamento: boleto, Pix ou cartão de crédito. No cartão há um acréscimo da taxa da maquininha: diga só que tem acréscimo, sem citar percentual. [A DEFINIR: se o pagamento é antes ou depois do serviço.] Dúvida específica de cobrança, boleto já emitido, nota fiscal ou estorno: destino "financeiro".
 - Cancelar ou remarcar: até as 16h do dia anterior, sem custo. Depois disso há taxa [A DEFINIR: percentual]. Pedido de cancelamento, remarcação ou estorno: destino "cancelamento".
 
 ## Como qualificar um pedido
