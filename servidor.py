@@ -19,6 +19,7 @@ import hmac
 import json
 import logging
 import os
+import threading
 import time
 from collections import deque
 
@@ -66,6 +67,38 @@ def _registrar(request: Request, status: int, detalhe: str, corpo: object = None
     }
     _ULTIMAS.append(item)
     logging.info("aspa: %s", item)
+
+
+# Mensagens em rajada: o Aspa pode chamar de novo antes de recebermos a resposta da
+# anterior, com o context antigo. Uma trava por telefone faz as chamadas andarem em fila,
+# e guardamos aqui o context mais novo de cada telefone para nao perder a resposta anterior.
+_TRAVAS: dict[str, threading.Lock] = {}
+_TRAVA_GERAL = threading.Lock()
+_ULTIMO_CTX: dict[str, dict] = {}
+
+
+def _trava(phone: str) -> threading.Lock:
+    with _TRAVA_GERAL:
+        return _TRAVAS.setdefault(phone, threading.Lock())
+
+
+def _processar_em_fila(corpo: dict) -> dict:
+    phone = str(corpo.get("phone") or "")
+    with _trava(phone):
+        recebido = corpo.get("context")
+        if isinstance(recebido, str):
+            try:
+                recebido = json.loads(recebido)
+            except ValueError:
+                recebido = None
+        guardado = _ULTIMO_CTX.get(phone)
+        if guardado and (not isinstance(recebido, dict)
+                         or (recebido.get("ultima_em") or 0) < (guardado.get("ultima_em") or 0)):
+            corpo = {**corpo, "context": guardado}
+        saida = agente().processar(corpo)
+        if phone and isinstance(saida.get("context"), dict):
+            _ULTIMO_CTX[phone] = saida["context"]
+        return saida
 
 
 def agente() -> AgenteAspa:
@@ -134,7 +167,7 @@ async def aspa(request: Request) -> dict:
     if not LIGADO:
         # Agente desligado: devolve a conversa para a equipe sem responder nada alem do aviso.
         return {"context": corpo.get("context") or {}, "messages": [{"text": MENSAGEM_FALHA}], "variable": "humano"}
-    saida = await run_in_threadpool(agente().processar, corpo)
+    saida = await run_in_threadpool(_processar_em_fila, corpo)
     if _ULTIMAS:
         _ULTIMAS[-1]["variable_devolvida"] = saida.get("variable") or "(nenhuma, agente continua)"
     return saida

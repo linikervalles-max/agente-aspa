@@ -163,6 +163,9 @@ def consultar_cep(cep: str) -> dict[str, Any] | None:
         ponto = (float(coord["longitude"]), float(coord["latitude"]))
     except (KeyError, TypeError, ValueError):
         ponto = None
+    if ponto is None:
+        ponto = geocodificar(dados.get("street") or "", dados.get("neighborhood") or "",
+                             dados.get("city") or "", dados.get("state") or "")
     return {
         "cidade": dados.get("city") or "",
         "uf": dados.get("state") or "",
@@ -170,6 +173,25 @@ def consultar_cep(cep: str) -> dict[str, Any] | None:
         "rua": dados.get("street") or "",
         "ponto": ponto,
     }
+
+
+def geocodificar(rua: str, bairro: str, cidade: str, uf: str) -> Ponto | None:
+    """Plano B quando o CEP vem sem coordenada: OpenStreetMap (Nominatim)."""
+    if not cidade:
+        return None
+    for consulta in (f"{rua}, {bairro}, {cidade}, {uf}, Brasil", f"{bairro}, {cidade}, {uf}, Brasil"):
+        if consulta.startswith(", "):
+            continue
+        try:
+            r = httpx.get("https://nominatim.openstreetmap.org/search",
+                          params={"q": consulta, "format": "json", "limit": 1, "countrycodes": "br"},
+                          headers={"User-Agent": "agente-atendimento/1.0"}, timeout=TEMPO_CEP_S)
+            itens = r.json() if r.status_code == 200 else []
+        except (httpx.HTTPError, ValueError):
+            return None
+        if itens:
+            return (float(itens[0]["lon"]), float(itens[0]["lat"]))
+    return None
 
 
 # ---------------------------------------------------------------- decisao

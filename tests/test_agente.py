@@ -162,3 +162,20 @@ def test_cliente_volta_logo_apos_transferir_continua_a_mesma_conversa():
     enviado = json.dumps(cli.chamadas[1]["messages"], ensure_ascii=False)
     assert "já foi encaminhada" in enviado and "NÃO cumprimente" in enviado
     assert out2["variable"] == "reclamacao"
+
+
+def test_rajada_usa_o_context_mais_novo():
+    import servidor
+    from fastapi.testclient import TestClient
+    servidor.TOKEN, servidor.MODO, servidor.LIGADO = "t", "ia", True
+    servidor._ULTIMO_CTX.clear()
+    cli = ClienteFalso([decisao(["Que bom!"]), decisao(["O pagamento eu confirmo junto com o orçamento."])])
+    servidor._agente = AgenteAspa(cliente=cli, documento="doc", verificar_area=lambda c: {})
+    c = TestClient(servidor.app)
+    h = {"Authorization": "Bearer t"}
+    c.post("/aspa", json=corpo("perfeito"), headers=h)
+    # segunda mensagem chega com o context antigo (vazio), como numa rajada
+    r2 = c.post("/aspa", json=corpo("e quais as condições de pagamento?"), headers=h).json()
+    textos = [x["texto"] for x in r2["context"]["historico"]]
+    assert textos == ["perfeito", "Que bom!", "e quais as condições de pagamento?",
+                      "O pagamento eu confirmo junto com o orçamento."]
