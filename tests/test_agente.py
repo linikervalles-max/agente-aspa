@@ -127,11 +127,13 @@ def test_servidor_aceita_bearer_e_modo_eco(monkeypatch):
 
 
 def test_conversa_nova_depois_de_transferir():
+    import agente as mod
     cli = ClienteFalso([decisao(["Vou te passar."], destino="humano", resumo="quer falar com gente"),
                         decisao(["Olá de novo!"])])
     ag = AgenteAspa(cliente=cli, documento="doc")
     out1 = ag.processar(corpo("quero falar com alguém"))
     assert out1["variable"] == "humano" and out1["context"]["transferido"] == "humano"
+    out1["context"]["ultima_em"] -= (mod.HORAS_APOS_TRANSFERENCIA + 1) * 3600
     out2 = ag.processar(corpo("oi", context=out1["context"]))
     ctx = out2["context"]
     assert "transferido" not in ctx
@@ -147,3 +149,16 @@ def test_conversa_parada_ha_muito_tempo_recomeca():
     ctx["ultima_em"] -= 13 * 3600
     ctx2 = ag.processar(corpo("oi", context=ctx))["context"]
     assert len(ctx2["historico"]) == 2 and ctx2["anterior"]["terminou"] == "parada"
+
+
+def test_cliente_volta_logo_apos_transferir_continua_a_mesma_conversa():
+    cli = ClienteFalso([decisao(["Sinto muito."], destino="reclamacao", resumo="atraso"),
+                        decisao(["Já estou vendo isso."], destino="reclamacao")])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("atendimento demorado"))
+    out2 = ag.processar(corpo("quero falar com humano", context=out1["context"]))
+    ctx = out2["context"]
+    assert "anterior" not in ctx and len(ctx["historico"]) == 4
+    enviado = json.dumps(cli.chamadas[1]["messages"], ensure_ascii=False)
+    assert "já foi encaminhada" in enviado and "NÃO cumprimente" in enviado
+    assert out2["variable"] == "reclamacao"

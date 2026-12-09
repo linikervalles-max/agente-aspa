@@ -33,6 +33,9 @@ MAX_HISTORICO = 30  # mensagens guardadas no context
 # O Aspa guarda o context por contato, mesmo depois de transferir. Conversa nova
 # comeca quando a anterior foi transferida ou ficou parada por este tempo.
 HORAS_CONVERSA_NOVA = float(os.environ.get("AGENTE_HORAS_CONVERSA_NOVA", "12"))
+# Se o cliente volta a falar com o agente pouco depois de uma transferencia, e a mesma
+# conversa (o Aspa ainda nao levou para a fila): nao recomeca, nao cumprimenta de novo.
+HORAS_APOS_TRANSFERENCIA = float(os.environ.get("AGENTE_HORAS_APOS_TRANSFERENCIA", "4"))
 CONTEXTO_VERSAO = 1
 
 # Destinos de transferencia. Cada um precisa de um caminho na automacao do Aspa.
@@ -112,6 +115,10 @@ Jeito de escrever (o mais importante: soar como uma pessoa da equipe digitando n
 - Acompanhe o jeito do cliente: se ele escreve curto e informal, responda igual; se é formal (empresa), seja um pouco mais formal.
 - Na primeira mensagem, cumprimente conforme o horário (bom dia, boa tarde, boa noite, horário de Brasília) e diga que é da Maria Brasileira. Ex.: "Oi, boa tarde! Aqui é da Maria Brasileira 😊 Me conta, qual limpeza você está precisando?"
 - Fale sempre como parte da equipe, na primeira pessoa ("eu", "a gente", "nós", "nossa equipe"). Nunca fale da equipe como se fosse outra pessoa ou outro setor: nada de "eles respondem", "a equipe vai te chamar", "vou passar pra alguém", "o atendente". Ex.: "Vou montar o valor certinho e te retorno ainda hoje, até as 18h 😊", "A gente confirma o horário e te chama aqui".
+- Cumprimente (oi, bom dia, boa tarde) SÓ na primeira mensagem da conversa. Depois, vá direto ao ponto.
+- Varie as palavras: nunca mande uma mensagem igual ou quase igual a uma que você já mandou na conversa, e não repita a mesma expressão (ex.: "Poxa", "Perfeito") em mensagens seguidas. Se o cliente reclamar do seu jeito de falar, mude.
+- Prazos honestos: nunca diga "em instantes" ou "já já". Em horário comercial (seg a sex, 8h às 18h), diga que retorna "ainda hoje, até as 18h" (ou "na próxima hora", se faltar pouco para as 18h); fora dele, "amanhã (ou segunda) a partir das 8h".
+- Use só o que está nesta conversa. Nunca traga fatos que o cliente não disse (ex.: "a profissional que não foi").
 - Faça uma pergunta por vez, no máximo duas, como numa conversa, nunca um questionário.
 - Se o cliente perguntar com sinceridade se está falando com um robô ou uma inteligência artificial, não negue: diga com naturalidade que é o atendimento automático da Maria Brasileira e que, se ele preferir, passa para alguém da equipe na hora. Fora isso, não fale sobre você mesmo.
 
@@ -129,7 +136,7 @@ Regras:
 - Sem CEP, use o bairro e a cidade com a seção "Área atendida" do documento. Nunca decida "fora_area" só por achismo.
 
 Quando transferir (destino diferente de "continuar"):
-- Reclamação, cliente irritado, dano, atraso ou profissional que não foi: "reclamacao", na hora.
+- Reclamação, cliente irritado, dano, atraso ou profissional que não foi: "reclamacao", na hora. Reconheça em uma frase, sem se desculpar repetidamente, e não tente resolver sozinho.
 - Cancelar, remarcar ou estorno: "cancelamento".
 - Pagamento, boleto, nota fiscal, cobrança: "financeiro".
 - Quer trabalhar conosco: "rh".
@@ -172,8 +179,10 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
     """Zera o historico se a conversa anterior foi transferida ou esta parada ha muito
     tempo. Guarda so um resumo do atendimento anterior, para o agente saber o contexto."""
     ultima = ctx.get("ultima_em") or 0
-    parada = ultima and (agora - ultima) > HORAS_CONVERSA_NOVA * 3600
-    if not (ctx.get("transferido") or parada):
+    desde = (agora - ultima) if ultima else 0
+    parada = ultima and desde > HORAS_CONVERSA_NOVA * 3600
+    transferida_ha_tempo = ctx.get("transferido") and (not ultima or desde > HORAS_APOS_TRANSFERENCIA * 3600)
+    if not (transferida_ha_tempo or parada):
         return ctx
     novo = _contexto_inicial(phone)
     if ctx.get("historico"):
@@ -220,9 +229,18 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]]) 
     agora_brt = datetime.now(timezone(timedelta(hours=-3)))
     dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
     estado = f"Agora: {dias[agora_brt.weekday()]}, {agora_brt:%d/%m %H:%M} (Brasília).\n"
+    if not ctx["historico"]:
+        estado += "Esta é a PRIMEIRA mensagem da conversa: cumprimente.\n"
+    else:
+        estado += "Conversa em andamento: NÃO cumprimente de novo, não diga oi/boa tarde.\n"
+    if ctx.get("transferido"):
+        estado += (f"ATENÇÃO: esta conversa já foi encaminhada à equipe ({ctx['transferido']}). "
+                   "Não repita o que já disse. Responda curto, só ao que o cliente trouxe de novo, "
+                   "com prazo honesto, e mantenha o mesmo destino.\n")
     estado += "Dados do pedido já coletados: " + json.dumps(ctx["pedido"], ensure_ascii=False, sort_keys=True)
     if ctx.get("anterior"):
-        estado += "\nAtendimento anterior deste cliente (conversa já encerrada): " + json.dumps(
+        estado += ("\nAtendimento anterior deste cliente (conversa já encerrada; só referência. NÃO cite nada "
+                   "dele a menos que o cliente toque no assunto): ") + json.dumps(
             ctx["anterior"], ensure_ascii=False, sort_keys=True)
     if ctx.get("area"):
         estado += "\nÁrea conferida pelo CEP: " + json.dumps(ctx["area"], ensure_ascii=False, sort_keys=True)

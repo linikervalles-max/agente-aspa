@@ -134,4 +134,7 @@ async def aspa(request: Request) -> dict:
     if not LIGADO:
         # Agente desligado: devolve a conversa para a equipe sem responder nada alem do aviso.
         return {"context": corpo.get("context") or {}, "messages": [{"text": MENSAGEM_FALHA}], "variable": "humano"}
-    return await run_in_threadpool(agente().processar, corpo)
+    saida = await run_in_threadpool(agente().processar, corpo)
+    if _ULTIMAS:
+        _ULTIMAS[-1]["variable_devolvida"] = saida.get("variable") or "(nenhuma, agente continua)"
+    return saida
