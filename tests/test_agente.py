@@ -179,3 +179,45 @@ def test_rajada_usa_o_context_mais_novo():
     textos = [x["texto"] for x in r2["context"]["historico"]]
     assert textos == ["perfeito", "Que bom!", "e quais as condições de pagamento?",
                       "O pagamento eu confirmo junto com o orçamento."]
+
+
+def test_rajada_simultanea_responde_as_duas_em_paralelo():
+    """Segunda pergunta chega enquanto a primeira ainda esta no modelo: nao espera na fila,
+    sabe da anterior e responde so a nova; o context final tem as duas trocas."""
+    import threading
+    import time
+    import servidor
+    servidor.TOKEN, servidor.MODO, servidor.LIGADO = "t", "ia", True
+    servidor._ULTIMO_CTX.clear(); servidor._VERSAO.clear(); servidor._EM_VOO.clear()
+    primeira_no_modelo = threading.Event()
+    libera_primeira = threading.Event()
+
+    class ClienteLento(ClienteFalso):
+        def _create(self, **kw):
+            texto = json.dumps(kw["messages"], ensure_ascii=False)
+            if "quanto custa" in texto and "pagamento" not in texto:
+                primeira_no_modelo.set()
+                assert libera_primeira.wait(5)
+                d = decisao(["Pra 4h fica R$ 200."])
+            else:
+                d = decisao(["Pode ser Pix, boleto ou cartão."])
+            self.chamadas.append(kw)
+            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(d))])
+
+    cli = ClienteLento([])
+    servidor._agente = AgenteAspa(cliente=cli, documento="doc", verificar_area=lambda c: {})
+    res = {}
+    t = threading.Thread(target=lambda: res.setdefault("a", servidor._processar_em_fila(corpo("quanto custa?"))))
+    t.start()
+    assert primeira_no_modelo.wait(5)
+    inicio = time.monotonic()
+    b = servidor._processar_em_fila(corpo("e aceitam cartão de pagamento?"))
+    assert time.monotonic() - inicio < 2  # nao esperou a primeira
+    assert b["messages"][0]["text"].startswith("Pode ser Pix")
+    enviado = json.dumps(cli.chamadas[-1]["messages"], ensure_ascii=False)
+    assert "quanto custa?" in enviado and "várias mensagens seguidas" in enviado
+    libera_primeira.set(); t.join(5)
+    textos = [x["texto"] for x in servidor._ULTIMO_CTX["5531999990000"]["historico"]]
+    assert sorted(textos) == sorted(["quanto custa?", "Pra 4h fica R$ 200.",
+                                     "e aceitam cartão de pagamento?", "Pode ser Pix, boleto ou cartão."])
+    assert "_novas" not in servidor._ULTIMO_CTX["5531999990000"]

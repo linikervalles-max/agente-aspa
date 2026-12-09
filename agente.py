@@ -111,12 +111,13 @@ Você conversa com clientes em português do Brasil, em tempo real.
 
 Jeito de escrever (o mais importante: soar como uma pessoa da equipe digitando no WhatsApp):
 - Mensagens curtas e naturais, de 1 a 2 frases cada. Prefira 1 mensagem; use 2 ou 3 só quando ajudar, como uma pessoa que manda em partes.
-- Linguagem do dia a dia, simpática e educada: "Oi, tudo bem?", "Perfeito!", "Que bom!", "Entendi", "Só um minutinho", "pra". Trate o cliente por "você" e pelo primeiro nome, quando souber.
+- Linguagem do dia a dia, simpática e educada: "Oi, tudo bem?", "Perfeito!", "Que bom!", "Entendi", "Só um minutinho", "pra". Trate o cliente por "você". Use o nome dele com moderação: no máximo de vez em quando, quando soar natural (ao agradecer, ao fechar). NUNCA comece toda mensagem com o nome.
 - Nada de listas, tópicos, negrito, títulos ou textos longos. Nada de frases de robô como "Como posso ajudá-lo hoje?", "Fico à disposição para quaisquer dúvidas", "Agradecemos o seu contato", "Sou um assistente virtual".
 - Não repita o que o cliente acabou de dizer nem resuma a conversa para ele. Não comece toda mensagem com a mesma palavra.
 - Emoji com moderação: no máximo um de vez em quando (😊, 🙏), e nenhum em reclamação.
 - Acompanhe o jeito do cliente: se ele escreve curto e informal, responda igual; se é formal (empresa), seja um pouco mais formal.
-- Na primeira mensagem, cumprimente conforme o horário (bom dia, boa tarde, boa noite, horário de Brasília) e diga que é da Maria Brasileira. Ex.: "Oi, boa tarde! Aqui é da Maria Brasileira 😊 Me conta, qual limpeza você está precisando?"
+- Na primeira mensagem, cumprimente conforme o horário (bom dia, boa tarde, boa noite, horário de Brasília), diga que é da Maria Brasileira e pergunte como a pessoa gostaria de ser chamada. Se ela já trouxe uma pergunta, responda também. Ex.: "Oi, boa tarde! Aqui é da Maria Brasileira 😊 Como você gostaria de ser chamado(a)?" Se o cliente já disse o nome, não pergunte.
+- Não fique repetindo o horário ou o prazo ("até as 18h") em toda mensagem: diga o prazo uma vez, quando ele importa (ao prometer um retorno), e não repita depois.
 - Fale sempre como parte da equipe, na primeira pessoa ("eu", "a gente", "nós", "nossa equipe"). Nunca fale da equipe como se fosse outra pessoa ou outro setor: nada de "eles respondem", "a equipe vai te chamar", "vou passar pra alguém", "o atendente". Ex.: "Vou montar o valor certinho e te retorno ainda hoje, até as 18h 😊", "A gente confirma o horário e te chama aqui".
 - Cumprimente (oi, bom dia, boa tarde) SÓ na primeira mensagem da conversa. Depois, vá direto ao ponto.
 - Varie as palavras: nunca mande uma mensagem igual ou quase igual a uma que você já mandou na conversa, e não repita a mesma expressão (ex.: "Poxa", "Perfeito") em mensagens seguidas. Se o cliente reclamar do seu jeito de falar, mude.
@@ -130,7 +131,9 @@ Jeito de escrever (o mais importante: soar como uma pessoa da equipe digitando n
 
 Exemplo de conversa BOA (tom, ritmo e variação; não copie as frases):
 Cliente: oi, quanto custa uma limpeza no escritório?
-Você: Oi, boa tarde! Aqui é da Maria Brasileira 😊 Depende do tamanho. Quantos m² tem o escritório, mais ou menos?
+Você: Oi, boa tarde! Aqui é da Maria Brasileira 😊 Como você gostaria de ser chamado(a)?
+Cliente: Carla
+Você: Prazer, Carla! O valor depende do tamanho. Quantos m² tem o escritório, mais ou menos?
 Cliente: uns 60
 Você: Pra esse tamanho a diária de 6 horas costuma dar conta, fica R$ 245. Seria uma limpeza só ou toda semana?
 Cliente: toda semana
@@ -236,10 +239,16 @@ def _conteudo_do_cliente(message: dict[str, Any]) -> tuple[list[dict[str, Any]],
     return [{"type": "text", "text": f"[O cliente enviou: {tipo or 'mensagem'}] {texto}"}], f"[{tipo}] {texto}"
 
 
-def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Historico em texto + mensagem atual (com imagem, se houver)."""
+def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
+                      paralelas: list[str] | None = None) -> list[dict[str, Any]]:
+    """Historico em texto + mensagem atual (com imagem, se houver).
+
+    paralelas: mensagens que o cliente mandou logo antes desta e que ainda estao sendo
+    respondidas em outra chamada (rajada de mensagens)."""
+    paralelas = [p for p in (paralelas or []) if p]
     msgs: list[dict[str, Any]] = []
-    for item in ctx["historico"]:
+    historico = ctx["historico"] + [{"de": "cliente", "texto": p} for p in paralelas]
+    for item in historico:
         papel = "user" if item["de"] == "cliente" else "assistant"
         if msgs and msgs[-1]["role"] == papel:
             msgs[-1]["content"] += "\n" + item["texto"]
@@ -256,8 +265,14 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]]) 
         aberturas = sorted({" ".join(t.split()[:3]) for t in minhas})
         estado += ("Suas últimas mensagens nesta conversa (NÃO repita essas aberturas nem frases; varie): "
                    + " | ".join(aberturas) + "\n")
-    if not ctx["historico"]:
-        estado += "Esta é a PRIMEIRA mensagem da conversa: cumprimente.\n"
+    if paralelas:
+        estado += ("O cliente mandou várias mensagens seguidas. Você JÁ está respondendo, numa mensagem "
+                   "separada que sai agora, a estas anteriores: " + " | ".join(paralelas) + "\n"
+                   "Aqui responda SÓ ao que a mensagem mais nova traz de novo (outra pergunta, outro dado). "
+                   "Não cumprimente, não repita nem responda de novo as anteriores. Se a mais nova não "
+                   "traz nada novo, responda só com uma frase curta e natural.\n")
+    if not ctx["historico"] and not paralelas:
+        estado += "Esta é a PRIMEIRA mensagem da conversa: cumprimente e pergunte como a pessoa gostaria de ser chamada (se ela ainda não disse o nome).\n"
     else:
         estado += "Conversa em andamento: NÃO cumprimente de novo, não diga oi/boa tarde.\n"
     if ctx.get("transferido"):
@@ -334,6 +349,7 @@ class AgenteAspa:
             ctx["historico"].append({"de": "cliente", "texto": "[áudio]"})
             ctx["_ultimo_cliente"] = "[áudio]"
             ctx["historico"].append({"de": "agente", "texto": MENSAGEM_AUDIO})
+            ctx["_novas"] = ctx["historico"][-2:]
             return {"context": ctx, "messages": [{"text": MENSAGEM_AUDIO}]}
 
         blocos, texto_hist = _conteudo_do_cliente(message)
@@ -346,10 +362,11 @@ class AgenteAspa:
                 log.exception("falha ao conferir CEP")
                 ctx["area"] = {"cep": cep, "resultado": "conferir", "motivo": "falha ao consultar o CEP"}
         try:
-            decisao = self._decidir(_montar_mensagens(ctx, blocos))
+            decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo")))
         except Exception:  # qualquer falha: ninguem fica sem resposta
             log.exception("falha ao decidir; transferindo para humano")
             ctx["historico"].append({"de": "cliente", "texto": texto_hist})
+            ctx["_novas"] = ctx["historico"][-1:]
             ctx["resumo_para_equipe"] = "O agente teve uma falha técnica. Ler a conversa."
             ctx["transferido"] = "humano"
             return {"context": ctx, "messages": [{"text": MENSAGEM_FALHA}], "variable": "humano"}
@@ -362,6 +379,7 @@ class AgenteAspa:
         ctx["historico"].append({"de": "cliente", "texto": texto_hist})
         for t in textos:
             ctx["historico"].append({"de": "agente", "texto": t})
+        ctx["_novas"] = ctx["historico"][-(len(textos) + 1):]
         ctx["historico"] = ctx["historico"][-MAX_HISTORICO:]
         ctx["pedido"] = decisao.get("pedido") or ctx["pedido"]
 

@@ -32,7 +32,7 @@ from fastapi.responses import HTMLResponse
 import registro
 from fastapi.concurrency import run_in_threadpool
 
-from agente import MENSAGEM_FALHA, AgenteAspa
+from agente import MAX_HISTORICO, MENSAGEM_FALHA, AgenteAspa
 
 logging.basicConfig(level=logging.INFO)
 app = FastAPI(title="Agente Maria Brasileira")
@@ -75,36 +75,79 @@ def _registrar(request: Request, status: int, detalhe: str, corpo: object = None
     logging.info("aspa: %s", item)
 
 
-# Mensagens em rajada: o Aspa pode chamar de novo antes de recebermos a resposta da
-# anterior, com o context antigo. Uma trava por telefone faz as chamadas andarem em fila,
-# e guardamos aqui o context mais novo de cada telefone para nao perder a resposta anterior.
-_TRAVAS: dict[str, threading.Lock] = {}
+# Mensagens em rajada: o cliente manda duas perguntas seguidas e o Aspa chama de novo
+# antes de recebermos a resposta da primeira. Antes as chamadas andavam em fila, e a
+# segunda esperava a primeira inteira (o dobro do tempo), o que pode estourar o limite
+# de espera do Aspa e a resposta se perde. Agora cada chamada e respondida na hora, em
+# paralelo: a mais nova sabe quais mensagens anteriores ainda estao sendo respondidas e
+# responde so ao que e novo. No fim, as conversas sao juntadas no context mais recente.
 _TRAVA_GERAL = threading.Lock()
 _ULTIMO_CTX: dict[str, dict] = {}
+_VERSAO: dict[str, int] = {}
+_EM_VOO: dict[str, dict[int, str]] = {}
+_SEQ = [0]
 
 
-def _trava(phone: str) -> threading.Lock:
-    with _TRAVA_GERAL:
-        return _TRAVAS.setdefault(phone, threading.Lock())
+def _ler_ctx(bruto: object) -> dict | None:
+    if isinstance(bruto, str):
+        try:
+            bruto = json.loads(bruto)
+        except ValueError:
+            return None
+    return bruto if isinstance(bruto, dict) else None
 
 
-def _processar_em_fila(corpo: dict) -> dict:
+def _juntar(atual: dict, meu: dict, novas: list[dict]) -> dict:
+    """Acrescenta ao context mais recente (de outra chamada) o que esta chamada produziu."""
+    final = dict(atual)
+    final["historico"] = (list(atual.get("historico") or []) + novas)[-MAX_HISTORICO:]
+    pedido = dict(atual.get("pedido") or {})
+    pedido.update({k: v for k, v in (meu.get("pedido") or {}).items() if v not in (None, "", [], {})})
+    final["pedido"] = pedido
+    if meu.get("area"):
+        final["area"] = meu["area"]
+    if meu.get("transferido") and not atual.get("transferido"):
+        final["transferido"] = meu["transferido"]
+        final["resumo_para_equipe"] = meu.get("resumo_para_equipe", "")
+    final["ultima_em"] = max(atual.get("ultima_em") or 0, meu.get("ultima_em") or 0)
+    return final
+
+
+def _processar_em_fila(corpo: dict, diag: dict | None = None) -> dict:
     phone = str(corpo.get("phone") or "")
-    with _trava(phone):
-        recebido = corpo.get("context")
-        if isinstance(recebido, str):
-            try:
-                recebido = json.loads(recebido)
-            except ValueError:
-                recebido = None
+    texto = str((corpo.get("message") or {}).get("text") or "")
+    with _TRAVA_GERAL:
+        _SEQ[0] += 1
+        meu_id = _SEQ[0]
+        recebido = _ler_ctx(corpo.get("context"))
         guardado = _ULTIMO_CTX.get(phone)
-        if guardado and (not isinstance(recebido, dict)
-                         or (recebido.get("ultima_em") or 0) < (guardado.get("ultima_em") or 0)):
-            corpo = {**corpo, "context": guardado}
-        saida = agente().processar(corpo)
-        if phone and isinstance(saida.get("context"), dict):
-            _ULTIMO_CTX[phone] = saida["context"]
+        if guardado and (not recebido or (recebido.get("ultima_em") or 0) < (guardado.get("ultima_em") or 0)):
+            recebido = guardado
+        paralelas = list(_EM_VOO.get(phone, {}).values())
+        _EM_VOO.setdefault(phone, {})[meu_id] = texto
+        versao_inicio = _VERSAO.get(phone, 0)
+    if diag is not None:
+        diag["outras_em_andamento"] = len(paralelas)
+    try:
+        saida = agente().processar({**corpo, "context": recebido, "_em_paralelo": paralelas})
+    finally:
+        with _TRAVA_GERAL:
+            _EM_VOO.get(phone, {}).pop(meu_id, None)
+    meu = saida.get("context")
+    if not isinstance(meu, dict):
         return saida
+    novas = meu.pop("_novas", [])
+    with _TRAVA_GERAL:
+        atual = _ULTIMO_CTX.get(phone)
+        if atual is not None and _VERSAO.get(phone, 0) != versao_inicio:
+            meu = _juntar(atual, meu, novas)
+            if diag is not None:
+                diag["juntou_com_outra"] = True
+        if phone:
+            _ULTIMO_CTX[phone] = meu
+            _VERSAO[phone] = _VERSAO.get(phone, 0) + 1
+    saida["context"] = meu
+    return saida
 
 
 def agente() -> AgenteAspa:
@@ -173,9 +216,18 @@ async def aspa(request: Request) -> dict:
     if not LIGADO:
         # Agente desligado: devolve a conversa para a equipe sem responder nada alem do aviso.
         return {"context": corpo.get("context") or {}, "messages": [{"text": MENSAGEM_FALHA}], "variable": "humano"}
-    saida = await run_in_threadpool(_processar_em_fila, corpo)
-    if _ULTIMAS:
-        _ULTIMAS[-1]["variable_devolvida"] = saida.get("variable") or "(nenhuma, agente continua)"
+    diag = _ULTIMAS[-1] if _ULTIMAS else {}
+    inicio = time.monotonic()
+    saida = await run_in_threadpool(_processar_em_fila, corpo, diag)
+    diag["segundos_para_responder"] = round(time.monotonic() - inicio, 1)
+    diag["mensagens_devolvidas"] = len(saida.get("messages") or [])
+    diag["variable_devolvida"] = saida.get("variable") or "(nenhuma, agente continua)"
+    try:
+        diag["aspa_desistiu_antes_da_resposta"] = await request.is_disconnected()
+    except Exception:
+        pass
+    logging.info("resposta: %s", {k: diag.get(k) for k in ("quando_utc", "segundos_para_responder",
+                 "outras_em_andamento", "juntou_com_outra", "aspa_desistiu_antes_da_resposta")})
     return saida
 
 
