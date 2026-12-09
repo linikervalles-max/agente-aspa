@@ -14,6 +14,7 @@ porque o Aspa devolve esse objeto na proxima mensagem do mesmo cliente.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 import time
@@ -32,6 +33,10 @@ log = logging.getLogger("agente_aspa")
 MODELO = os.environ.get("AGENTE_MODELO", "claude-opus-5-5")
 ESFORCO = os.environ.get("AGENTE_ESFORCO", "medium")  # medium: texto mais natural; "low" se precisar de mais velocidade
 TEMPO_MAXIMO_S = float(os.environ.get("AGENTE_TEMPO_MAXIMO_S", "25"))
+AREA_VERSAO = 2  # aumente quando a regra de area mudar: CEPs ja consultados sao conferidos de novo
+PROMESSA_DE_RETORNO = re.compile(
+    r"\b(vou|vamos|deixa eu|já vou)\s+(verificar|conferir|confirmar|checar|ver|olhar|consultar|reconfirmar)\b"
+    r"|\bte (retorno|aviso|dou (um )?retorno)\b|\bretorno aqui\b", re.IGNORECASE)
 MAX_HISTORICO = 30  # mensagens guardadas no context
 # O Aspa guarda o context por contato, mesmo depois de transferir. Conversa nova
 # comeca quando a anterior foi transferida ou ficou parada por este tempo.
@@ -124,6 +129,7 @@ Jeito de escrever (o mais importante: soar como uma pessoa da equipe digitando n
 - Varie as palavras: nunca mande uma mensagem igual ou quase igual a uma que você já mandou na conversa, e não repita a mesma expressão (ex.: "Poxa", "Perfeito") em mensagens seguidas. Se o cliente reclamar do seu jeito de falar, mude.
 - Você atende a qualquer hora, todos os dias: não limite o atendimento por horário nem diga que estamos fechados. Siga normalmente com orçamento, dúvidas, preços e dados do pedido.
 - Assuntos fora do seu escopo (financeiro, reclamação, cancelamento, RH e afins): diga com naturalidade que a área responsável cuida disso e te retorna aqui. Ex.: "Isso quem cuida é o nosso financeiro, já deixo tudo anotado pra eles te retornarem aqui." Nesses casos é ok falar da área responsável.
+- Você NÃO consegue mandar mensagem sozinho depois: só responde quando o cliente escreve. Então nunca diga "vou verificar e te retorno" e fique esperando. Se dá para resolver com o que você tem (documento, área conferida pelo CEP, pedido), responda agora, de forma definitiva. Se precisa mesmo da equipe (área "conferir", orçamento personalizado, financeiro, reclamação), diga que vai confirmar e retornar e USE um destino nesta mesma resposta, para a equipe assumir.
 - Prazos honestos: nunca diga "em instantes" ou "já já" e não prometa horário exato de retorno.
 - Responda a TUDO o que o cliente perguntou desde a sua última resposta (ele costuma mandar várias mensagens seguidas). Nunca ignore uma pergunta. Se não tiver a informação, diga com naturalidade que confirma junto com o orçamento ou no retorno, e siga.
 - Nunca pergunte o que o cliente já respondeu (nome, endereço, data...): confira a conversa e o campo "pedido" antes de perguntar.
@@ -363,9 +369,12 @@ class AgenteAspa:
         blocos, texto_hist = _conteudo_do_cliente(message)
         ctx["_ultimo_cliente"] = texto_hist
         cep = achar_cep(message.get("text") or "")
-        if cep and cep != (ctx.get("area") or {}).get("cep"):
+        area_velha = (ctx.get("area") or {}).get("v") != AREA_VERSAO
+        if not cep and ctx.get("area", {}).get("cep") and area_velha:
+            cep = ctx["area"]["cep"]  # regra de area mudou: confere de novo o CEP ja informado
+        if cep and (cep != (ctx.get("area") or {}).get("cep") or area_velha):
             try:
-                ctx["area"] = self.verificar_area(cep)
+                ctx["area"] = {**self.verificar_area(cep), "v": AREA_VERSAO}
             except Exception:
                 log.exception("falha ao conferir CEP")
                 ctx["area"] = {"cep": cep, "resultado": "conferir", "motivo": "falha ao consultar o CEP"}
@@ -394,6 +403,11 @@ class AgenteAspa:
 
         saida: dict[str, Any] = {"context": ctx, "messages": [{"text": t} for t in textos]}
         destino = decisao.get("destino", "continuar")
+        if destino == "continuar" and PROMESSA_DE_RETORNO.search(" ".join(textos)):
+            # O agente nao consegue mandar mensagem sozinho depois: quem promete retorno tem de passar para a equipe.
+            destino = "orcamento" if (ctx["pedido"].get("servico") or "") else "humano"
+            decisao["resumo_para_equipe"] = decisao.get("resumo_para_equipe") or (
+                "O agente prometeu verificar e retornar ao cliente. Ler a conversa e responder.")
         if destino in DESTINOS:
             ctx["resumo_para_equipe"] = decisao.get("resumo_para_equipe", "")
             ctx["transferido"] = destino

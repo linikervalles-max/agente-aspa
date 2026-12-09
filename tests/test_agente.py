@@ -279,3 +279,22 @@ def test_cep_de_contagem_mesmo_sem_consulta():
     assert r["resultado"] == "nossa" and r["cidade"] == "Contagem"
     r = verificar_cep("30130150", consultar=lambda c: None)
     assert r["resultado"] == "conferir" and r["cidade"] == "Belo Horizonte"
+
+
+def test_promessa_de_retorno_passa_para_a_equipe():
+    cli = ClienteFalso([decisao(["Vou conferir se esse endereço fica com a gente e te retorno aqui."])])
+    out = AgenteAspa(cliente=cli, documento="doc", verificar_area=lambda c: {}).processar(corpo("atende o João Pinheiro?"))
+    assert out["variable"] == "humano" and out["context"]["resumo_para_equipe"]
+
+
+def test_area_consultada_com_regra_antiga_e_conferida_de_novo():
+    import time
+    velho = {"v": 1, "phone": "5531999990000", "historico": [{"de": "cliente", "texto": "30530020"}],
+             "pedido": {}, "area": {"cep": "30530020", "resultado": "neutra"}, "ultima_em": time.time()}
+    chamadas = []
+    def area(c):
+        chamadas.append(c)
+        return {"cep": c, "resultado": "outra_unidade", "unidade": "Maria Brasileira Prado"}
+    cli = ClienteFalso([decisao(["Esse endereço é da unidade Prado."])])
+    out = AgenteAspa(cliente=cli, documento="doc", verificar_area=area).processar(corpo("tem certeza?", context=velho))
+    assert chamadas == ["30530020"] and out["context"]["area"]["resultado"] == "outra_unidade"
