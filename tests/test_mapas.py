@@ -34,3 +34,11 @@ def test_agente_consulta_mapa_e_responde_de_novo():
     assert pedidos and pedidos[0]["tipo"] == "transito"
     assert "trânsito intenso" in json.dumps(cli.chamadas[1]["messages"], ensure_ascii=False)
     assert out["variable"] == "reclamacao"
+
+
+def test_fluxo_da_prestadora_avisa_o_modelo():
+    from test_agente import ClienteFalso, corpo, decisao
+    from agente import AgenteAspa
+    cli = ClienteFalso([decisao(["Me passa onde você tá agora?"])])
+    AgenteAspa(cliente=cli, documento="doc").processar({**corpo("como chego no atendimento?"), "_publico": "prestadora"})
+    assert "PROFISSIONAL DA NOSSA EQUIPE" in json.dumps(cli.chamadas[0]["messages"], ensure_ascii=False)

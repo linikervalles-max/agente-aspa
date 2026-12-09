@@ -438,6 +438,11 @@ class AgenteAspa:
                 previsao = self.clima(cidade)
                 if previsao:
                     tempo = ("Contagem" if "contagem" in cidade.lower() else "Belo Horizonte") + ": " + previsao
+            if corpo.get("_publico") == "prestadora":
+                tempo = ("" if not tempo else tempo + "\n") + (
+                    "QUEM ESCREVE É UMA PROFISSIONAL DA NOSSA EQUIPE (fluxo das prestadoras), não um cliente. "
+                    "Não faça orçamento nem venda. Ajude com rota de ônibus (consulta_mapa) e dúvidas simples; "
+                    "pagamento, escala, faltas e demais assuntos dela vão para destino \"rh\".")
             decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo))
             consulta = decisao.get("consulta_mapa") or {}
             if consulta.get("tipo") and self.mapas:

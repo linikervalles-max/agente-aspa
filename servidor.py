@@ -229,6 +229,8 @@ async def aspa(request: Request) -> dict:
         raise HTTPException(status_code=400, detail="corpo invalido")
     if not isinstance(corpo.get("message"), dict):
         corpo["message"] = {"type": "text", "text": str(corpo.get("message") or "")}
+    if request.query_params.get("publico") == "prestadora":  # fluxo das profissionais no Aspa
+        corpo["_publico"] = "prestadora"
     _registrar(request, 200, f"ok, modo {MODO}", corpo)
     if MODO == "eco":
         return _resposta_eco(corpo)
