@@ -46,11 +46,11 @@ TEMPO_CEP_S = float(os.environ.get("AGENTE_TEMPO_CEP_S", "3"))
 # Reserva para quando o CEP nao tem coordenada (lista aprovada em 05/12/2026).
 # Os quatro de BAIRROS_BH_CONFERIR ficam, no mapa da rede, na area "Belvedere".
 # Bairros cruzados com o mapa da rede em 09/12/2026 (centros aproximados).
-# Nossos: regional Centro-Sul inteira + regional Leste (De, 09/12/2026: "Esplanada, Sao Geraldo,
+# Nossos: regional Centro-Sul inteira + regional Leste, confirmada por De (09/12/2026: "Esplanada, Sao Geraldo,
 # Comiteco... incluir todos para nao dar falso negativo"). Lista de bairros: base publica da PBH por regional.
-BAIRROS_BH_NOSSOS = ["anchieta", "barro preto", "belvedere", "boa viagem", "carmo", "centro", "cidade jardim", "comiteco", "coracao de jesus", "cruzeiro", "fazendinha", "funcionarios", "lourdes", "luxemburgo", "mangabeiras", "marcola", "novo sao lucas", "santa efigenia", "santa lucia", "santa rita de cassia", "santo agostinho", "santo antonio", "sao bento", "sao lucas", "sao pedro", "savassi", "serra", "sion", "vila barragem santa lucia", "vila paris", "horto", "acaba mundo", "vila fazendinha", "conjunto santa maria", "barragem santa lucia", "vila pindura saia", "aglomerado da serra", "boa vista", "casa branca", "esplanada", "vila esplanada", "granja de freitas", "horto florestal", "jardim pirineus", "jonas veiga", "nova vista", "paraiso", "pompeia", "santa ines", "sao geraldo", "vila sao geraldo", "saudade", "vera cruz", "vila boa vista", "alto vera cruz", "taquaril", "mariano de abreu", "instituto agronomico"]
+BAIRROS_BH_NOSSOS = ["floresta", "santa tereza", "sagrada familia", "anchieta", "barro preto", "belvedere", "boa viagem", "carmo", "centro", "cidade jardim", "comiteco", "coracao de jesus", "cruzeiro", "fazendinha", "funcionarios", "lourdes", "luxemburgo", "mangabeiras", "marcola", "novo sao lucas", "santa efigenia", "santa lucia", "santa rita de cassia", "santo agostinho", "santo antonio", "sao bento", "sao lucas", "sao pedro", "savassi", "serra", "sion", "vila barragem santa lucia", "vila paris", "horto", "acaba mundo", "vila fazendinha", "conjunto santa maria", "barragem santa lucia", "vila pindura saia", "aglomerado da serra", "boa vista", "casa branca", "esplanada", "vila esplanada", "granja de freitas", "horto florestal", "jardim pirineus", "jonas veiga", "nova vista", "paraiso", "pompeia", "santa ines", "sao geraldo", "vila sao geraldo", "saudade", "vera cruz", "vila boa vista", "alto vera cruz", "taquaril", "mariano de abreu", "instituto agronomico"]
 # Divisa com a unidade Cidade Nova: a equipe confere.
-BAIRROS_BH_CONFERIR = ["floresta", "santa tereza", "sagrada familia"]
+BAIRROS_BH_CONFERIR: list[str] = []
 BAIRROS_BH_UNIDADE = {
     **dict.fromkeys(["gutierrez", "buritis", "estoril", "havai", "nova suica", "barroca", "grajau",
                      "betania", "salgado filho", "jardim america"], "Buritis"),
