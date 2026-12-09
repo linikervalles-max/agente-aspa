@@ -108,3 +108,12 @@ def test_mapa_real_outras_unidades():
 def test_mapa_real_belvedere_fica_para_conferir():
     assert _bh(-43.9440, -19.9760) == "conferir"  # Belvedere
     assert _bh(-43.9330, -19.9530) == "conferir"  # Sion
+
+
+def test_cep_usa_bairro_dos_correios(monkeypatch):
+    import area
+    monkeypatch.setattr(area, "_viacep", lambda c: {"cidade": "Belo Horizonte", "uf": "MG", "bairro": "Gutierrez", "rua": "Rua X"})
+    monkeypatch.setattr(area, "_brasilapi", lambda c: None)
+    monkeypatch.setattr(area, "geocodificar", lambda *a: None)
+    r = area.verificar_cep("30441000")
+    assert (r["bairro"], r["resultado"], r["unidade"]) == ("Gutierrez", "outra_unidade", "Maria Brasileira Buritis")

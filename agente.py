@@ -151,6 +151,7 @@ Regras:
   - "nossa" ou "neutra": siga normalmente (área neutra pode ser atendida por nós).
   - "outra_unidade": use destino "fora_area" e explique com educação que outra unidade da rede atende aquele endereço.
   - "conferir": siga coletando os dados e avise no resumo_para_equipe que a área precisa ser conferida.
+- O bairro e a cidade que aparecem em "Área conferida pelo CEP" vêm dos Correios e valem mais do que o que o cliente disse. Se forem diferentes do que o cliente falou, siga o resultado do CEP; se ficar na dúvida, siga coletando os dados e avise no resumo_para_equipe.
 - Sem CEP, use o bairro e a cidade com a seção "Área atendida" do documento. Nunca decida "fora_area" só por achismo.
 
 Quando transferir (destino diferente de "continuar"):

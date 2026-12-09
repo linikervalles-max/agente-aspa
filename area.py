@@ -159,7 +159,33 @@ def areas_do_mapa() -> tuple[dict[str, Any], ...]:
 
 # ---------------------------------------------------------------- CEP
 
+def _viacep(cep: str) -> dict[str, Any] | None:
+    """ViaCEP: base dos Correios (bairro, cidade, rua). Sem coordenadas."""
+    try:
+        r = httpx.get(f"https://viacep.com.br/ws/{cep}/json/", timeout=TEMPO_CEP_S)
+        d = r.json() if r.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        return None
+    if not d or d.get("erro"):
+        return None
+    return {"cidade": d.get("localidade") or "", "uf": d.get("uf") or "",
+            "bairro": d.get("bairro") or "", "rua": d.get("logradouro") or ""}
+
+
 def consultar_cep(cep: str) -> dict[str, Any] | None:
+    """Bairro e cidade pelos Correios (ViaCEP); coordenadas pela BrasilAPI ou OpenStreetMap."""
+    correios = _viacep(cep)
+    outra = _brasilapi(cep)
+    if not correios and not outra:
+        return None
+    base = correios or outra
+    ponto = (outra or {}).get("ponto")
+    if ponto is None and (base.get("bairro") or base.get("rua")):
+        ponto = geocodificar(base.get("rua", ""), base.get("bairro", ""), base.get("cidade", ""), base.get("uf", ""))
+    return {**base, "ponto": ponto, "fonte_bairro": "Correios" if correios else "BrasilAPI"}
+
+
+def _brasilapi(cep: str) -> dict[str, Any] | None:
     """BrasilAPI v2: cidade, bairro, rua e (quando tem) coordenadas."""
     try:
         r = httpx.get(f"https://brasilapi.com.br/api/cep/v2/{cep}", timeout=TEMPO_CEP_S)
@@ -174,9 +200,6 @@ def consultar_cep(cep: str) -> dict[str, Any] | None:
         ponto = (float(coord["longitude"]), float(coord["latitude"]))
     except (KeyError, TypeError, ValueError):
         ponto = None
-    if ponto is None:
-        ponto = geocodificar(dados.get("street") or "", dados.get("neighborhood") or "",
-                             dados.get("city") or "", dados.get("state") or "")
     return {
         "cidade": dados.get("city") or "",
         "uf": dados.get("state") or "",
@@ -215,6 +238,18 @@ def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
     if c == "contagem":
         return {"resultado": "nossa", "unidade": "Contagem", "motivo": "Contagem é toda nossa"}
 
+    if c == "belo horizonte":
+        if b in BAIRROS_BH_UNIDADE:
+            return {"resultado": "outra_unidade", "unidade": f"Maria Brasileira {BAIRROS_BH_UNIDADE[b]}",
+                    "motivo": f"bairro {bairro} é da unidade {BAIRROS_BH_UNIDADE[b]}"}
+        if b in BAIRROS_BH_NEUTROS:
+            return {"resultado": "neutra", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro} sem unidade"}
+        if b in BAIRROS_BH_CONFERIR:
+            return {"resultado": "conferir", "unidade": "", "motivo": f"bairro {bairro}: a equipe confere"}
+        if b in BAIRROS_BH_NOSSOS:
+            return {"resultado": "nossa", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro} está na lista"}
+
+
     if ponto and areas:
         dentro = [a for a in areas if dentro_da_area(ponto, a)]
         for area in dentro:  # se houver sobreposicao, a nossa vence
@@ -230,17 +265,6 @@ def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
                     "motivo": f"dentro da área de outra unidade: {dentro[0]['nome'].strip()}"}
         if c == "belo horizonte":
             return {"resultado": "neutra", "unidade": "BH Centro-Sul", "motivo": "fora de qualquer área demarcada"}
-
-    if c == "belo horizonte":
-        if b in BAIRROS_BH_UNIDADE:
-            return {"resultado": "outra_unidade", "unidade": f"Maria Brasileira {BAIRROS_BH_UNIDADE[b]}",
-                    "motivo": f"bairro {bairro} é da unidade {BAIRROS_BH_UNIDADE[b]}"}
-        if b in BAIRROS_BH_NEUTROS:
-            return {"resultado": "neutra", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro} sem unidade"}
-        if b in BAIRROS_BH_CONFERIR:
-            return {"resultado": "conferir", "unidade": "", "motivo": f"bairro {bairro}: a equipe confere"}
-        if b in BAIRROS_BH_NOSSOS:
-            return {"resultado": "nossa", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro} está na lista"}
 
     return {"resultado": "conferir", "unidade": "", "motivo": "não deu para confirmar pelo CEP; a equipe confere"}
 
