@@ -18,6 +18,8 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+import time
+from collections import deque
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -30,6 +32,27 @@ _agente: AgenteAspa | None = None
 TOKEN = os.environ.get("AGENTE_TOKEN", "")
 LIGADO = os.environ.get("AGENTE_LIGADO", "1") == "1"  # botao de desligar
 MODO = os.environ.get("AGENTE_MODO", "ia")
+
+
+# Ultimas chamadas recebidas, sem conteudo nem telefone, para diagnostico (GET /diagnostico).
+_ULTIMAS: deque[dict] = deque(maxlen=20)
+
+
+def _registrar(request: Request, status: int, detalhe: str, corpo: object = None) -> None:
+    auth = request.headers.get("authorization", "")
+    item = {
+        "quando_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
+        "status": status,
+        "detalhe": detalhe,
+        "header_authorization": ("Bearer ..." if auth.lower().startswith("bearer ") else ("outro formato" if auth else "ausente")),
+        "header_x_agente_token": "presente" if request.headers.get("x-agente-token") else "ausente",
+        "content_type": request.headers.get("content-type", ""),
+        "chaves_do_corpo": sorted(corpo.keys()) if isinstance(corpo, dict) else type(corpo).__name__,
+        "tipo_message": type(corpo.get("message")).__name__ if isinstance(corpo, dict) else "",
+        "tipo_context": type(corpo.get("context")).__name__ if isinstance(corpo, dict) else "",
+    }
+    _ULTIMAS.append(item)
+    logging.info("aspa: %s", item)
 
 
 def agente() -> AgenteAspa:
@@ -58,15 +81,32 @@ def _resposta_eco(corpo: dict) -> dict:
 
 @app.get("/saude")
 def saude() -> dict[str, str]:
-    return {"status": "ok", "modo": MODO, "ligado": str(LIGADO)}
+    return {"status": "ok", "modo": MODO, "ligado": str(LIGADO), "token_configurado": str(bool(TOKEN))}
+
+
+@app.get("/diagnostico")
+def diagnostico() -> dict:
+    return {"modo": MODO, "token_configurado": bool(TOKEN), "ultimas_chamadas": list(_ULTIMAS)}
 
 
 @app.post("/aspa")
 async def aspa(request: Request) -> dict:
-    if not TOKEN or not hmac.compare_digest(_token_recebido(request), TOKEN):
+    try:
+        corpo = await request.json()
+    except Exception:
+        corpo = None
+    if not TOKEN:
+        _registrar(request, 401, "AGENTE_TOKEN nao configurado no Railway", corpo)
+        raise HTTPException(status_code=401, detail="token nao configurado")
+    if not hmac.compare_digest(_token_recebido(request), TOKEN):
+        _registrar(request, 401, "token recebido diferente do AGENTE_TOKEN", corpo)
         raise HTTPException(status_code=401, detail="token invalido")
-    corpo = await request.json()
-    logging.info("aspa: mensagem type=%s", (corpo.get("message") or {}).get("type"))
+    if not isinstance(corpo, dict):
+        _registrar(request, 400, "corpo nao e um JSON de objeto", corpo)
+        raise HTTPException(status_code=400, detail="corpo invalido")
+    if not isinstance(corpo.get("message"), dict):
+        corpo["message"] = {"type": "text", "text": str(corpo.get("message") or "")}
+    _registrar(request, 200, f"ok, modo {MODO}", corpo)
     if MODO == "eco":
         return _resposta_eco(corpo)
     if not LIGADO:
