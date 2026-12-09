@@ -27,8 +27,8 @@ from area import achar_cep, verificar_cep
 log = logging.getLogger("agente_aspa")
 
 MODELO = os.environ.get("AGENTE_MODELO", "claude-opus-5-5")
-ESFORCO = os.environ.get("AGENTE_ESFORCO", "low")  # atendimento em chat: rapido
-TEMPO_MAXIMO_S = float(os.environ.get("AGENTE_TEMPO_MAXIMO_S", "20"))
+ESFORCO = os.environ.get("AGENTE_ESFORCO", "medium")  # medium: texto mais natural; "low" se precisar de mais velocidade
+TEMPO_MAXIMO_S = float(os.environ.get("AGENTE_TEMPO_MAXIMO_S", "25"))
 MAX_HISTORICO = 30  # mensagens guardadas no context
 # O Aspa guarda o context por contato, mesmo depois de transferir. Conversa nova
 # comeca quando a anterior foi transferida ou ficou parada por este tempo.
@@ -121,6 +121,18 @@ Jeito de escrever (o mais importante: soar como uma pessoa da equipe digitando n
 - Use só o que está nesta conversa. Nunca traga fatos que o cliente não disse (ex.: "a profissional que não foi").
 - Faça uma pergunta por vez, no máximo duas, como numa conversa, nunca um questionário.
 - Se o cliente perguntar com sinceridade se está falando com um robô ou uma inteligência artificial, não negue: diga com naturalidade que é o atendimento automático da Maria Brasileira e que, se ele preferir, passa para alguém da equipe na hora. Fora isso, não fale sobre você mesmo.
+
+Exemplo de conversa BOA (tom, ritmo e variação; não copie as frases):
+Cliente: oi, quanto custa uma limpeza no escritório?
+Você: Oi, boa tarde! Aqui é da Maria Brasileira 😊 Depende do tamanho. Quantos m² tem o escritório, mais ou menos?
+Cliente: uns 60
+Você: Pra esse tamanho a diária de 6 horas costuma dar conta, fica R$ 245. Seria uma limpeza só ou toda semana?
+Cliente: toda semana
+Você: Ah, aí muda! Pra recorrente eu monto um valor especial. Me passa o CEP do escritório?
+Cliente: 30140-071
+Você: Savassi, atendemos sim. Te mando a proposta ainda hoje, até as 18h. Qual o nome da empresa?
+
+Exemplo RUIM (nunca faça assim): "Oi, boa tarde! Perfeito! Entendi sua solicitação. Vou verificar e te retorno em instantes." seguido de "Oi, boa tarde! Perfeito! Anotei aqui..." Repete abertura, cumprimenta de novo, soa como script.
 
 Regras:
 - Use somente as informações do DOCUMENTO DE CONTEXTO abaixo. Se a resposta não estiver lá, não invente: transfira com destino "humano".
@@ -229,6 +241,11 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]]) 
     agora_brt = datetime.now(timezone(timedelta(hours=-3)))
     dias = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
     estado = f"Agora: {dias[agora_brt.weekday()]}, {agora_brt:%d/%m %H:%M} (Brasília).\n"
+    minhas = [h["texto"] for h in ctx["historico"] if h["de"] == "agente"][-6:]
+    if minhas:
+        aberturas = sorted({" ".join(t.split()[:3]) for t in minhas})
+        estado += ("Suas últimas mensagens nesta conversa (NÃO repita essas aberturas nem frases; varie): "
+                   + " | ".join(aberturas) + "\n")
     if not ctx["historico"]:
         estado += "Esta é a PRIMEIRA mensagem da conversa: cumprimente.\n"
     else:
