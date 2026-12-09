@@ -91,6 +91,6 @@ Atendimento rápido e claro no WhatsApp, capricho nos detalhes, pontualidade, pr
 - Vocês atendem sábado? Não, de segunda a sexta, das 8h às 18h.
 - Precisa ter produto em casa? Sim, na limpeza por horas usamos os produtos do local (ver lista básica).
 - A profissional é sempre a mesma? Para cliente fixo, tentamos manter a mesma sempre que possível.
-- Emitem nota fiscal? [A DEFINIR] Transfira para "financeiro".
+- Emitem nota fiscal? Sim, emitimos nota fiscal. Os dados para a nota (CPF ou CNPJ, razão social) a equipe pega no fechamento: não peça CPF no chat. Dúvida sobre nota já emitida: destino "financeiro".
 - Tem garantia se eu não gostar? [A DEFINIR] Se o cliente estiver insatisfeito com um serviço feito, destino "reclamacao".
 - Quero trabalhar com vocês: destino "rh".
