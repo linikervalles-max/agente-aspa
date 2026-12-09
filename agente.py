@@ -73,7 +73,7 @@ ARQUIVO_CONTEXTO = Path(os.environ.get("AGENTE_CONTEXTO", PASTA / "contexto.md")
 ESQUEMA_DECISAO: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["mensagens", "destino", "resumo_para_equipe", "pedido"],
+    "required": ["mensagens", "destino", "resumo_para_equipe", "pedido", "consulta_mapa"],
     "properties": {
         "mensagens": {
             "type": "array",
@@ -88,6 +88,19 @@ ESQUEMA_DECISAO: dict[str, Any] = {
         "resumo_para_equipe": {
             "type": "string",
             "description": "Resumo curto para o atendente: quem, o que, onde, quando, motivo da transferencia. Vazio se continuar.",
+        },
+        "consulta_mapa": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["tipo", "origem", "destino"],
+            "description": "Peça uma consulta ao Google Maps ANTES de responder. tipo vazio = não precisa. "
+                           "rota_onibus: profissional pergunta como chegar (origem = onde ela está, destino = endereço do atendimento). "
+                           "transito: cliente reclama de atraso da profissional (destino = endereço do cliente).",
+            "properties": {
+                "tipo": {"type": "string", "enum": ["", "rota_onibus", "transito"]},
+                "origem": {"type": "string"},
+                "destino": {"type": "string"},
+            },
         },
         "pedido": {
             "type": "object",
@@ -133,6 +146,10 @@ Jeito de escrever (o mais importante: soar como uma pessoa da equipe digitando n
 - Assuntos fora do seu escopo (financeiro, reclamação, cancelamento, RH e afins): diga com naturalidade que a área responsável cuida disso e te retorna aqui. Ex.: "Isso quem cuida é o nosso financeiro, já deixo tudo anotado pra eles te retornarem aqui." Nesses casos é ok falar da área responsável.
 - Você NÃO consegue mandar mensagem sozinho depois: só responde quando o cliente escreve. Então nunca diga "vou verificar e te retorno" e fique esperando. Se dá para resolver com o que você tem (documento, área conferida pelo CEP, pedido), responda agora, de forma definitiva. Se precisa mesmo da equipe (área "conferir", orçamento personalizado, financeiro, reclamação), diga que vai confirmar e retornar e USE um destino nesta mesma resposta, para a equipe assumir.
 - Chuva: no estado vem a previsão do tempo dos próximos 14 dias. Use SÓ em serviços externos ou que dependem de tempo seco (vidros e fachadas por fora, ACM, área externa, telhado, placas solares, pós-obra com área externa). Quando o cliente falar a data e houver chuva prevista nela, avise numa frase leve e sugira um dia seco próximo. Ex.: "Pra quinta a previsão é de chuva, e fachada com chuva não rende. Que tal sexta, que tá seco?" Para limpeza interna, não fale do tempo. Nunca invente previsão; sem previsão no estado, não comente o tempo. Previsão é só indicação, não garantia.
+- Google Maps (campo consulta_mapa; deixe tipo vazio quase sempre):
+  - Cliente reclamando de atraso da profissional: peça tipo "transito" com o endereço do cliente. Se o resultado mostrar trânsito intenso, diga com cuidado que o trânsito na região está pesado agora e pode ser o motivo, sem prometer horário; a reclamação continua indo para a equipe (destino "reclamacao").
+  - Profissional (prestadora) perguntando como chegar ao atendimento: peça tipo "rota_onibus" com origem (onde ela está) e destino (endereço do atendimento). Se faltar um dos dois, pergunte antes. Responda curto: linha, ponto de embarque e onde descer.
+  - Como saber que é a profissional: ela se apresenta ("sou a prestadora", "vou fazer a faxina na casa de...", "tô indo pro atendimento"). Com ela, não faça orçamento nem venda; ajude com a rota e, para qualquer outro assunto dela (pagamento, escala, faltas), use destino "rh".
 - Prazos honestos: nunca diga "em instantes" ou "já já" e não prometa horário exato de retorno.
 - Responda a TUDO o que o cliente perguntou desde a sua última resposta (ele costuma mandar várias mensagens seguidas). Nunca ignore uma pergunta. Se não tiver a informação, diga com naturalidade que confirma junto com o orçamento ou no retorno, e siga.
 - Nunca pergunte o que o cliente já respondeu (nome, endereço, data...): confira a conversa e o campo "pedido" antes de perguntar.
@@ -257,7 +274,7 @@ def _conteudo_do_cliente(message: dict[str, Any]) -> tuple[list[dict[str, Any]],
 
 
 def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
-                      paralelas: list[str] | None = None, tempo: str = "") -> list[dict[str, Any]]:
+                      paralelas: list[str] | None = None, tempo: str = "", mapa: str = "") -> list[dict[str, Any]]:
     """Historico em texto + mensagem atual (com imagem, se houver).
 
     paralelas: mensagens que o cliente mandou logo antes desta e que ainda estao sendo
@@ -301,6 +318,8 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
         estado += ("\nAtendimento anterior deste cliente (conversa já encerrada; só referência. NÃO cite nada "
                    "dele a menos que o cliente toque no assunto): ") + json.dumps(
             ctx["anterior"], ensure_ascii=False, sort_keys=True)
+    if mapa:
+        estado += ("\nResultado do Google Maps (já consultado; agora responda usando isso, sem pedir nova consulta): " + mapa)
     if tempo:
         estado += ("\nPrevisão do tempo (Open-Meteo) para " + tempo)
     if ctx.get("area"):
@@ -337,12 +356,15 @@ def _chave_pix_sozinha(textos: list[str]) -> list[str]:
 
 class AgenteAspa:
     def __init__(self, cliente: Any | None = None, documento: str | None = None,
-                 verificar_area: Any | None = None, clima: Any | None = None):
+                 verificar_area: Any | None = None, clima: Any | None = None, mapas: Any | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
         self.verificar_area = verificar_area or verificar_cep
         if clima is None and os.environ.get("AGENTE_CLIMA", "1") == "1":
             from clima import previsao as clima
         self.clima = clima
+        if mapas is None:
+            from mapas import consultar as mapas
+        self.mapas = mapas
         self.documento = documento if documento is not None else carregar_documento_contexto()
 
     def _decidir(self, mensagens: list[dict[str, Any]]) -> dict[str, Any]:
@@ -417,6 +439,10 @@ class AgenteAspa:
                 if previsao:
                     tempo = ("Contagem" if "contagem" in cidade.lower() else "Belo Horizonte") + ": " + previsao
             decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo))
+            consulta = decisao.get("consulta_mapa") or {}
+            if consulta.get("tipo") and self.mapas:
+                resultado = self.mapas(consulta, cidade) or "Google Maps indisponível agora: responda sem ele."
+                decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo, resultado))
         except Exception:  # qualquer falha: ninguem fica sem resposta
             log.exception("falha ao decidir; transferindo para humano")
             ctx["historico"].append({"de": "cliente", "texto": texto_hist})

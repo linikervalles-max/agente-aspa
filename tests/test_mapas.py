@@ -1,0 +1,36 @@
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import mapas  # noqa: E402
+
+
+def test_rota_onibus_formata_linhas():
+    resp = {"routes": [{"duration": "2700s", "legs": [{"steps": [
+        {"travelMode": "WALK", "staticDuration": "300s"},
+        {"travelMode": "TRANSIT", "transitDetails": {"transitLine": {"nameShort": "4103"}, "headsign": "Savassi",
+         "stopDetails": {"departureStop": {"name": "Av. Amazonas 500"}, "arrivalStop": {"name": "Pça Diogo"}}}},
+        {"travelMode": "WALK", "staticDuration": "240s"}]}]}]}
+    t = mapas.rota_onibus("A", "B", post=lambda c, f: resp)
+    assert "4103" in t and "Av. Amazonas 500" in t and "Pça Diogo" in t and "~45 min" in t
+
+
+def test_transito_intenso():
+    t = mapas.transito("Rua X, BH", post=lambda c, f: {"routes": [{"duration": "2400s", "staticDuration": "1200s"}]})
+    assert "intenso" in t
+
+
+def test_agente_consulta_mapa_e_responde_de_novo():
+    from test_agente import ClienteFalso, corpo, decisao
+    from agente import AgenteAspa
+    d1 = decisao([""])
+    d1["consulta_mapa"] = {"tipo": "transito", "origem": "", "destino": "Rua X, 10, Savassi, BH"}
+    cli = ClienteFalso([d1, decisao(["O trânsito aí na região tá bem pesado agora, pode ser isso. Já tô vendo com ela."], "reclamacao")])
+    pedidos = []
+    ag = AgenteAspa(cliente=cli, documento="doc", mapas=lambda p, c: pedidos.append(p) or "trânsito intenso agora (40 min)")
+    out = ag.processar(corpo("a moça ainda não chegou"))
+    assert pedidos and pedidos[0]["tipo"] == "transito"
+    assert "trânsito intenso" in json.dumps(cli.chamadas[1]["messages"], ensure_ascii=False)
+    assert out["variable"] == "reclamacao"

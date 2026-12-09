@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import os
 os.environ["AGENTE_CLIMA"] = "0"
+os.environ.pop("GOOGLE_MAPS_KEY", None)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agente import AgenteAspa, MENSAGEM_AUDIO, MENSAGEM_FALHA  # noqa: E402
