@@ -11,7 +11,7 @@ from agente import AgenteAspa, MENSAGEM_AUDIO, MENSAGEM_FALHA  # noqa: E402
 
 PEDIDO_VAZIO = {
     "nome": "", "unidade": "", "servico": "", "tipo_espaco": "", "bairro": "",
-    "cidade": "", "tamanho": "", "data_desejada": "", "empresa": "", "fotos_recebidas": 0,
+    "cidade": "", "tamanho": "", "data_desejada": "", "empresa": "", "fotos_recebidas": 0, "endereco": "",
 }
 
 
