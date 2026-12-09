@@ -36,7 +36,8 @@ TEMPO_MAXIMO_S = float(os.environ.get("AGENTE_TEMPO_MAXIMO_S", "25"))
 AREA_VERSAO = 3  # aumente quando a regra de area mudar: CEPs ja consultados sao conferidos de novo
 PROMESSA_DE_RETORNO = re.compile(
     r"\b(vou|vamos|deixa eu|já vou)\s+(verificar|conferir|confirmar|checar|ver|olhar|consultar|reconfirmar)\b"
-    r"|\bte (retorno|aviso|dou (um )?retorno)\b|\bretorno aqui\b", re.IGNORECASE)
+    r"|\bte (retorno|aviso|falo|respondo|dou (um )?retorno)\b|\bretorno aqui\b|\bem confer[êe]ncia\b"
+    r"|\bassim que (tiver|fechar|souber)\b", re.IGNORECASE)
 MAX_HISTORICO = 30  # mensagens guardadas no context
 # O Aspa guarda o context por contato, mesmo depois de transferir. Conversa nova
 # comeca quando a anterior foi transferida ou ficou parada por este tempo.
