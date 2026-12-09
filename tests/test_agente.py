@@ -221,3 +221,61 @@ def test_rajada_simultanea_responde_as_duas_em_paralelo():
     assert sorted(textos) == sorted(["quanto custa?", "Pra 4h fica R$ 200.",
                                      "e aceitam cartão de pagamento?", "Pode ser Pix, boleto ou cartão."])
     assert "_novas" not in servidor._ULTIMO_CTX["5531999990000"]
+
+
+def _area_contagem(cep):
+    return {"cep": cep, "cidade": "Contagem", "bairro": "Eldorado", "rua": "Rua Teste",
+            "resultado": "nossa", "unidade": "Contagem", "motivo": "Contagem é toda nossa"}
+
+
+def test_cep_so_em_digitos_em_mensagem_separada():
+    import servidor
+    servidor._ULTIMO_CTX.clear(); servidor._VERSAO.clear(); servidor._EM_VOO.clear()
+    velho = {"v": 1, "phone": "5531999990000", "historico": [{"de": "cliente", "texto": "31310490"}],
+             "pedido": {}, "area": {"cep": "31310490", "resultado": "conferir", "motivo": "falha"},
+             "ultima_em": __import__("time").time()}
+    cli = ClienteFalso([decisao(["Pode mandar!"]), decisao(["Contagem, atendemos sim!"])])
+    servidor._agente = AgenteAspa(cliente=cli, documento="doc", verificar_area=_area_contagem)
+    servidor._processar_em_fila(corpo("consulte este cep", context=velho))
+    r = servidor._processar_em_fila(corpo("32220060", context=velho))
+    assert r["context"]["area"]["cep"] == "32220060" and r["context"]["area"]["resultado"] == "nossa"
+    enviado = json.dumps(cli.chamadas[-1]["messages"], ensure_ascii=False)
+    assert enviado.count("32220060") >= 2 and "Rua Teste" in enviado
+    assert "_area_nova" not in r["context"]
+
+
+def test_cep_em_rajada_nao_e_apagado_pela_mensagem_anterior():
+    """A 1a mensagem (sem CEP) termina DEPOIS da 2a (com CEP): a area nova tem de ficar."""
+    import threading
+    import servidor
+    servidor._ULTIMO_CTX.clear(); servidor._VERSAO.clear(); servidor._EM_VOO.clear()
+    velho = {"v": 1, "phone": "5531999990000", "historico": [], "pedido": {},
+             "area": {"cep": "31310490", "resultado": "conferir"}, "ultima_em": __import__("time").time()}
+    no_modelo, libera = threading.Event(), threading.Event()
+
+    class Cli(ClienteFalso):
+        def _create(self, **kw):
+            texto = json.dumps(kw["messages"], ensure_ascii=False)
+            if "32220060" not in texto:
+                no_modelo.set(); assert libera.wait(5)
+                d = decisao(["Pode mandar!"])
+            else:
+                d = decisao(["Contagem, atendemos sim!"])
+            self.chamadas.append(kw)
+            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(d))])
+
+    servidor._agente = AgenteAspa(cliente=Cli([]), documento="doc", verificar_area=_area_contagem)
+    t = threading.Thread(target=servidor._processar_em_fila, args=(corpo("consulte este cep", context=velho),))
+    t.start(); assert no_modelo.wait(5)
+    servidor._processar_em_fila(corpo("32220060", context=velho))
+    libera.set(); t.join(5)
+    final = servidor._ULTIMO_CTX["5531999990000"]
+    assert final["area"]["cep"] == "32220060"
+
+
+def test_cep_de_contagem_mesmo_sem_consulta():
+    from area import verificar_cep
+    r = verificar_cep("32220060", consultar=lambda c: None)
+    assert r["resultado"] == "nossa" and r["cidade"] == "Contagem"
+    r = verificar_cep("30130150", consultar=lambda c: None)
+    assert r["resultado"] == "conferir" and r["cidade"] == "Belo Horizonte"

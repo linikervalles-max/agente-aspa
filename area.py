@@ -268,9 +268,32 @@ def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
     return {"resultado": "conferir", "unidade": "", "motivo": "não deu para confirmar pelo CEP; a equipe confere"}
 
 
+def cidade_pela_faixa(cep: str) -> str:
+    """Cidade pela faixa de CEP dos Correios, sem consultar nada (reserva se as consultas falharem)."""
+    try:
+        n = int(cep)
+    except ValueError:
+        return ""
+    if 32000000 <= n <= 32399999:
+        return "Contagem"
+    if 30000000 <= n <= 31999999:
+        return "Belo Horizonte"
+    return ""
+
+
 def verificar_cep(cep: str, consultar: Callable[[str], dict[str, Any] | None] = consultar_cep) -> dict[str, Any]:
     info = consultar(cep)
+    if not info:  # tenta de novo uma vez (consulta pode falhar por lentidao)
+        info = consultar(cep)
     if not info:
-        return {"cep": cep, "resultado": "conferir", "unidade": "", "motivo": "CEP não encontrado"}
+        cidade = cidade_pela_faixa(cep)
+        if cidade == "Contagem":
+            return {"cep": cep, "cidade": "Contagem", "bairro": "", "rua": "", "resultado": "nossa",
+                    "unidade": "Contagem", "motivo": "CEP de Contagem pela faixa dos Correios (rua não consultada: peça rua, número e bairro)"}
+        if cidade:
+            return {"cep": cep, "cidade": cidade, "bairro": "", "rua": "", "resultado": "conferir", "unidade": "",
+                    "motivo": "CEP de Belo Horizonte, mas não deu para ver o bairro agora: pergunte o bairro e a rua"}
+        return {"cep": cep, "resultado": "conferir", "unidade": "",
+                "motivo": "não consegui consultar este CEP: pergunte rua, bairro e cidade"}
     decisao = classificar_endereco(info["cidade"], info["bairro"], info["ponto"], areas_do_mapa())
     return {"cep": cep, "cidade": info["cidade"], "bairro": info["bairro"], "rua": info["rua"], **decisao}

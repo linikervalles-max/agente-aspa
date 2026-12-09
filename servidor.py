@@ -32,6 +32,7 @@ from fastapi.responses import HTMLResponse
 import registro
 from fastapi.concurrency import run_in_threadpool
 
+from area import achar_cep, verificar_cep
 from agente import MAX_HISTORICO, MENSAGEM_FALHA, AgenteAspa
 
 logging.basicConfig(level=logging.INFO)
@@ -70,6 +71,7 @@ def _registrar(request: Request, status: int, detalhe: str, corpo: object = None
         "tipo_message": type(corpo.get("message")).__name__ if isinstance(corpo, dict) else "",
         "tipo_context": type(corpo.get("context")).__name__ if isinstance(corpo, dict) else "",
         "context_recebido": _forma(corpo.get("context")) if isinstance(corpo, dict) else "",
+        "mensagem_tem_cep": bool(achar_cep(str(((corpo.get("message") or {}) if isinstance(corpo, dict) and isinstance(corpo.get("message"), dict) else {}).get("text") or ""))),
     }
     _ULTIMAS.append(item)
     logging.info("aspa: %s", item)
@@ -104,7 +106,7 @@ def _juntar(atual: dict, meu: dict, novas: list[dict]) -> dict:
     pedido = dict(atual.get("pedido") or {})
     pedido.update({k: v for k, v in (meu.get("pedido") or {}).items() if v not in (None, "", [], {})})
     final["pedido"] = pedido
-    if meu.get("area"):
+    if meu.get("_area_nova") and meu.get("area"):  # so a chamada que consultou o CEP troca a area
         final["area"] = meu["area"]
     if meu.get("transferido") and not atual.get("transferido"):
         final["transferido"] = meu["transferido"]
@@ -137,12 +139,17 @@ def _processar_em_fila(corpo: dict, diag: dict | None = None) -> dict:
     if not isinstance(meu, dict):
         return saida
     novas = meu.pop("_novas", [])
+    if diag is not None and meu.get("_area_nova"):
+        area = meu.get("area") or {}
+        diag["consulta_cep"] = {"resultado": area.get("resultado"), "cidade": area.get("cidade"),
+                                "achou_bairro": bool(area.get("bairro")), "achou_rua": bool(area.get("rua"))}
     with _TRAVA_GERAL:
         atual = _ULTIMO_CTX.get(phone)
         if atual is not None and _VERSAO.get(phone, 0) != versao_inicio:
             meu = _juntar(atual, meu, novas)
             if diag is not None:
                 diag["juntou_com_outra"] = True
+        meu.pop("_area_nova", None)
         if phone:
             _ULTIMO_CTX[phone] = meu
             _VERSAO[phone] = _VERSAO.get(phone, 0) + 1
@@ -186,6 +193,18 @@ def _resposta_eco(corpo: dict) -> dict:
 @app.get("/saude")
 def saude() -> dict[str, str]:
     return {"status": "ok", "modo": MODO, "ligado": str(LIGADO), "token_configurado": str(bool(TOKEN))}
+
+
+@app.get("/teste-cep/{cep}")
+def teste_cep(cep: str) -> dict:
+    """Confere um CEP do jeito que o agente confere (abre no navegador)."""
+    limpo = "".join(c for c in cep if c.isdigit())
+    if len(limpo) != 8:
+        raise HTTPException(status_code=400, detail="CEP precisa ter 8 dígitos")
+    inicio = time.monotonic()
+    r = verificar_cep(limpo)
+    r.pop("ponto", None)
+    return {**r, "segundos": round(time.monotonic() - inicio, 1)}
 
 
 @app.get("/diagnostico")

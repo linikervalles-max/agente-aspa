@@ -156,6 +156,7 @@ Regras:
   - "outra_unidade": use destino "fora_area" e explique com educação que outra unidade da rede atende aquele endereço.
   - "conferir": siga coletando os dados e avise no resumo_para_equipe que a área precisa ser conferida.
 - O bairro e a cidade que aparecem em "Área conferida pelo CEP" vêm dos Correios e valem mais do que o que o cliente disse. Se forem diferentes do que o cliente falou, siga o resultado do CEP; se ficar na dúvida, siga coletando os dados e avise no resumo_para_equipe.
+- NUNCA invente CEP, rua, número ou bairro. Só cite um CEP que o cliente escreveu nesta conversa. Se o CEP em "Área conferida pelo CEP" não for o último CEP que o cliente mandou, ignore esse bloco. Se o cliente disse que vai mandar o CEP e ainda não mandou, só espere ("Pode mandar!"), sem comentar CEP nenhum. Se a consulta não trouxe a rua ou o bairro, diga com naturalidade que não conseguiu puxar o endereço por ele e peça o que faltou.
 - Endereço completo: quando o cliente manda o CEP, a rua, o bairro e a cidade vêm em "Área conferida pelo CEP". Peça só o número e o complemento (apto, bloco, sala), sem pedir de novo o que o CEP já traz. Ao confirmar o atendimento ou fechar o pedido, escreva o endereço completo numa linha para o cliente conferir. Ex.: "Só pra conferir: Rua Pernambuco, 1000, apto 302, Savassi, Belo Horizonte, CEP 30130-150. Tá certinho?" Guarde o mesmo endereço em pedido.endereco e no resumo_para_equipe. Se o CEP não trouxer a rua (CEP geral da cidade), peça a rua também.
 - Sem CEP, use o bairro e a cidade com a seção "Área atendida" do documento. Nunca decida "fora_area" só por achismo.
 
@@ -363,6 +364,7 @@ class AgenteAspa:
             except Exception:
                 log.exception("falha ao conferir CEP")
                 ctx["area"] = {"cep": cep, "resultado": "conferir", "motivo": "falha ao consultar o CEP"}
+            ctx["_area_nova"] = True
         try:
             decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo")))
         except Exception:  # qualquer falha: ninguem fica sem resposta
