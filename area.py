@@ -178,10 +178,15 @@ def consultar_cep(cep: str) -> dict[str, Any] | None:
     if not correios and not outra:
         return None
     base = correios or outra
-    ponto = (outra or {}).get("ponto")
+    fonte_ponto = "Google Maps"
+    ponto = geocodificar_google(cep, base.get("rua", ""), base.get("bairro", ""), base.get("cidade", ""), base.get("uf", ""))
+    if ponto is None:
+        ponto, fonte_ponto = (outra or {}).get("ponto"), "BrasilAPI"
     if ponto is None and (base.get("bairro") or base.get("rua")):
         ponto = geocodificar(base.get("rua", ""), base.get("bairro", ""), base.get("cidade", ""), base.get("uf", ""))
-    return {**base, "ponto": ponto, "fonte_bairro": "Correios" if correios else "BrasilAPI"}
+        fonte_ponto = "OpenStreetMap"
+    return {**base, "ponto": ponto, "fonte_ponto": fonte_ponto if ponto else "nenhuma",
+            "fonte_bairro": "Correios" if correios else "BrasilAPI"}
 
 
 def _brasilapi(cep: str) -> dict[str, Any] | None:
@@ -206,6 +211,29 @@ def _brasilapi(cep: str) -> dict[str, Any] | None:
         "rua": dados.get("street") or "",
         "ponto": ponto,
     }
+
+
+GOOGLE_MAPS_KEY = os.environ.get("GOOGLE_MAPS_KEY", "")
+
+
+def geocodificar_google(cep: str, rua: str, bairro: str, cidade: str, uf: str) -> Ponto | None:
+    """Google Maps Geocoding (precisa de GOOGLE_MAPS_KEY no Railway). O mais preciso."""
+    if not GOOGLE_MAPS_KEY:
+        return None
+    endereco = ", ".join(x for x in (rua, bairro, cidade, uf, cep, "Brasil") if x)
+    try:
+        r = httpx.get("https://maps.googleapis.com/maps/api/geocode/json", timeout=TEMPO_CEP_S,
+                      params={"address": endereco, "components": f"country:BR|postal_code:{cep}",
+                              "key": GOOGLE_MAPS_KEY, "language": "pt-BR"})
+        dados = r.json()
+    except (httpx.HTTPError, ValueError):
+        log.warning("CEP %s: Google Maps fora do ar", cep)
+        return None
+    if dados.get("status") != "OK" or not dados.get("results"):
+        log.warning("CEP %s: Google Maps respondeu %s", cep, dados.get("status"))
+        return None
+    loc = dados["results"][0]["geometry"]["location"]
+    return (float(loc["lng"]), float(loc["lat"]))
 
 
 def geocodificar(rua: str, bairro: str, cidade: str, uf: str) -> Ponto | None:
@@ -332,4 +360,5 @@ def verificar_cep(cep: str, consultar: Callable[[str], dict[str, Any] | None] = 
         return {"cep": cep, "resultado": "conferir", "unidade": "",
                 "motivo": "não consegui consultar este CEP: pergunte rua, bairro e cidade"}
     decisao = classificar_endereco(info["cidade"], info["bairro"], info["ponto"], areas_do_mapa())
-    return {"cep": cep, "cidade": info["cidade"], "bairro": info["bairro"], "rua": info["rua"], **decisao}
+    return {"cep": cep, "cidade": info["cidade"], "bairro": info["bairro"], "rua": info["rua"],
+            "localizacao_no_mapa": info.get("fonte_ponto", "nenhuma"), **decisao}
