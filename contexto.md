@@ -14,8 +14,10 @@ Itens marcados [A DEFINIR] ainda não foram decididos: nesses casos, colete os d
 ## Área atendida
 - Contagem: a cidade toda.
 - BH Centro-Sul: Centro, Savassi, Funcionários, Lourdes, Santo Agostinho, Barro Preto, Belvedere, Sion, Serra, Santo Antônio, Cidade Jardim e Santa Lúcia.
-- Gutierrez, Prado e Santa Efigênia são atendidos por outra unidade da rede: destino "fora_area".
-- Outros bairros de BH: [A DEFINIR]. Colete o endereço e use destino "humano".
+- Em BH vale o mapa da rede: dentro da área demarcada da BH Centro-Sul é nosso; dentro da área de outra unidade é dela (destino "fora_area"); fora de qualquer demarcação é área neutra, que nós também atendemos.
+- Sempre peça o CEP do endereço do serviço: o sistema confere no mapa e mostra o resultado.
+- Sem CEP: Gutierrez, Prado e Santa Efigênia são de outra unidade ("fora_area"); outros bairros de BH, colete o endereço e avise a equipe para conferir.
+- Outras cidades da região metropolitana: colete o endereço e avise a equipe para conferir.
 
 ## Foco e serviços
 Nosso foco é limpeza empresarial e limpeza técnica. Também fazemos pós-obra e residencial.

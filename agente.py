@@ -22,6 +22,8 @@ from typing import Any
 
 import anthropic
 
+from area import achar_cep, verificar_cep
+
 log = logging.getLogger("agente_aspa")
 
 MODELO = os.environ.get("AGENTE_MODELO", "claude-opus-5-5")
@@ -108,7 +110,11 @@ Como responder:
 - Não prometa preço, prazo, data ou profissional específica que não estejam no documento.
 - Para orçamento, colete os dados da seção "Como qualificar um pedido", uma ou duas perguntas por vez, sem interrogatório.
 - Para vidros, fachadas, pisos e pós-obra, peça 2 ou 3 fotos (uma do todo, outras de perto).
-- Se o bairro não for da nossa área, use destino "fora_area" e explique com educação.
+- Área: peça o CEP do endereço do serviço logo no começo do orçamento. O sistema confere o CEP e mostra o resultado em "Área conferida pelo CEP":
+  - "nossa" ou "neutra": siga normalmente (área neutra pode ser atendida por nós).
+  - "outra_unidade": use destino "fora_area" e explique com educação que outra unidade da rede atende aquele endereço.
+  - "conferir": siga coletando os dados e avise no resumo_para_equipe que a área precisa ser conferida.
+- Sem CEP, use o bairro e a cidade com a seção "Área atendida" do documento. Nunca decida "fora_area" só por achismo.
 
 Quando transferir (destino diferente de "continuar"):
 - Reclamação, cliente irritado, dano, atraso ou profissional que não foi: "reclamacao", na hora.
@@ -181,6 +187,8 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]]) 
     if msgs and msgs[0]["role"] != "user":
         msgs.insert(0, {"role": "user", "content": "[início da conversa]"})
     estado = "Dados do pedido já coletados: " + json.dumps(ctx["pedido"], ensure_ascii=False, sort_keys=True)
+    if ctx.get("area"):
+        estado += "\nÁrea conferida pelo CEP: " + json.dumps(ctx["area"], ensure_ascii=False, sort_keys=True)
     atual = [*blocos_atuais, {"type": "text", "text": estado}]
     if msgs and msgs[-1]["role"] == "user":
         anterior = msgs.pop()
@@ -190,8 +198,10 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]]) 
 
 
 class AgenteAspa:
-    def __init__(self, cliente: Any | None = None, documento: str | None = None):
+    def __init__(self, cliente: Any | None = None, documento: str | None = None,
+                 verificar_area: Any | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
+        self.verificar_area = verificar_area or verificar_cep
         self.documento = documento if documento is not None else carregar_documento_contexto()
 
     def _decidir(self, mensagens: list[dict[str, Any]]) -> dict[str, Any]:
@@ -232,6 +242,13 @@ class AgenteAspa:
             return {"context": ctx, "messages": [{"text": MENSAGEM_AUDIO}]}
 
         blocos, texto_hist = _conteudo_do_cliente(message)
+        cep = achar_cep(message.get("text") or "")
+        if cep and cep != (ctx.get("area") or {}).get("cep"):
+            try:
+                ctx["area"] = self.verificar_area(cep)
+            except Exception:
+                log.exception("falha ao conferir CEP")
+                ctx["area"] = {"cep": cep, "resultado": "conferir", "motivo": "falha ao consultar o CEP"}
         try:
             decisao = self._decidir(_montar_mensagens(ctx, blocos))
         except Exception:  # qualquer falha: ninguem fica sem resposta

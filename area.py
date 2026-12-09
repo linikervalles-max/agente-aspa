@@ -1,0 +1,196 @@
+"""Area de atendimento: diz se um CEP e nosso, neutro ou de outra unidade.
+
+Regras (definidas por De em 09/12/2026):
+  - Contagem: a cidade inteira e nossa.
+  - BH: o mapa da rede (Google My Maps, exportado em KML) traz os poligonos de cada
+    unidade. Dentro do poligono da BH Centro-Sul = nosso. Dentro do poligono de
+    outra unidade = de outra unidade. Fora de qualquer poligono = area neutra,
+    qualquer unidade pode atender (entao nos atendemos).
+  - O CEP do cliente vira coordenada (BrasilAPI v2) e passa pelo teste de ponto no
+    poligono. Sem coordenada, cai na lista de bairros; sem isso, a equipe confere.
+
+O arquivo do mapa fica em areas.kml (ou no caminho de AGENTE_AREAS_KML). Os
+poligonos da nossa unidade sao reconhecidos pelo nome (AGENTE_AREAS_NOSSAS,
+trechos separados por virgula, sem diferenca de maiusculas e acentos).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import unicodedata
+import xml.etree.ElementTree as ET
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Callable
+
+import httpx
+
+log = logging.getLogger("agente_aspa.area")
+
+PASTA = Path(__file__).resolve().parent
+ARQUIVO_KML = Path(os.environ.get("AGENTE_AREAS_KML", PASTA / "areas.kml"))
+NOMES_NOSSOS = [
+    n.strip() for n in os.environ.get("AGENTE_AREAS_NOSSAS", "centro-sul,centro sul,centrosul").split(",") if n.strip()
+]
+TEMPO_CEP_S = float(os.environ.get("AGENTE_TEMPO_CEP_S", "3"))
+
+# Reserva para quando o CEP nao tem coordenada (lista aprovada em 05/12/2026).
+BAIRROS_BH_NOSSOS = [
+    "centro", "savassi", "funcionarios", "lourdes", "santo agostinho", "barro preto",
+    "belvedere", "sion", "santo antonio", "serra", "cidade jardim", "santa lucia",
+]
+BAIRROS_BH_OUTRA_UNIDADE = ["gutierrez", "prado", "santa efigenia"]
+
+CEP_RE = re.compile(r"(?<!\d)(\d{2})\.?(\d{3})-?(\d{3})(?!\d)")
+
+Ponto = tuple[float, float]  # (longitude, latitude), como no KML
+
+
+def normalizar(texto: str) -> str:
+    sem_acento = unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", sem_acento).strip().lower()
+
+
+def achar_cep(texto: str) -> str | None:
+    m = CEP_RE.search(texto or "")
+    return "".join(m.groups()) if m else None
+
+
+# ---------------------------------------------------------------- mapa (KML)
+
+def _coordenadas(texto: str) -> list[Ponto]:
+    pontos = []
+    for trinca in (texto or "").split():
+        partes = trinca.split(",")
+        if len(partes) >= 2:
+            pontos.append((float(partes[0]), float(partes[1])))
+    return pontos
+
+
+def ler_kml(conteudo: str | bytes) -> list[dict[str, Any]]:
+    """Devolve [{"nome", "pasta", "aneis": [externo, *buracos]}] para cada poligono."""
+    raiz = ET.fromstring(conteudo)
+    ns = ""
+    if raiz.tag.startswith("{"):
+        ns = raiz.tag.split("}")[0] + "}"
+
+    areas: list[dict[str, Any]] = []
+
+    def visitar(no: ET.Element, pasta: str) -> None:
+        for filho in no:
+            tag = filho.tag.replace(ns, "")
+            if tag in ("Folder", "Document"):
+                nome = filho.findtext(f"{ns}name") or pasta
+                visitar(filho, nome)
+            elif tag == "Placemark":
+                nome = filho.findtext(f"{ns}name") or ""
+                for poligono in filho.iter(f"{ns}Polygon"):
+                    externo = poligono.find(f"{ns}outerBoundaryIs/{ns}LinearRing/{ns}coordinates")
+                    if externo is None:
+                        continue
+                    aneis = [_coordenadas(externo.text)]
+                    for buraco in poligono.findall(f"{ns}innerBoundaryIs/{ns}LinearRing/{ns}coordinates"):
+                        aneis.append(_coordenadas(buraco.text))
+                    areas.append({"nome": nome, "pasta": pasta, "aneis": aneis})
+
+    visitar(raiz, "")
+    return areas
+
+
+def _dentro_do_anel(p: Ponto, anel: list[Ponto]) -> bool:
+    x, y = p
+    dentro = False
+    j = len(anel) - 1
+    for i in range(len(anel)):
+        xi, yi = anel[i]
+        xj, yj = anel[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            dentro = not dentro
+        j = i
+    return dentro
+
+
+def dentro_da_area(p: Ponto, area: dict[str, Any]) -> bool:
+    externo, *buracos = area["aneis"]
+    return _dentro_do_anel(p, externo) and not any(_dentro_do_anel(p, b) for b in buracos)
+
+
+def e_nossa(area: dict[str, Any]) -> bool:
+    rotulo = normalizar(f"{area['pasta']} {area['nome']}")
+    return any(normalizar(n) in rotulo for n in NOMES_NOSSOS)
+
+
+@lru_cache(maxsize=1)
+def areas_do_mapa() -> tuple[dict[str, Any], ...]:
+    try:
+        areas = ler_kml(ARQUIVO_KML.read_bytes())
+        log.info("mapa carregado: %d poligonos (%d nossos)", len(areas), sum(e_nossa(a) for a in areas))
+        return tuple(areas)
+    except FileNotFoundError:
+        log.warning("mapa de areas nao encontrado em %s; usando so a lista de bairros", ARQUIVO_KML)
+        return ()
+
+
+# ---------------------------------------------------------------- CEP
+
+def consultar_cep(cep: str) -> dict[str, Any] | None:
+    """BrasilAPI v2: cidade, bairro, rua e (quando tem) coordenadas."""
+    try:
+        r = httpx.get(f"https://brasilapi.com.br/api/cep/v2/{cep}", timeout=TEMPO_CEP_S)
+    except httpx.HTTPError:
+        log.warning("CEP %s: BrasilAPI fora do ar", cep)
+        return None
+    if r.status_code != 200:
+        return None
+    dados = r.json()
+    coord = ((dados.get("location") or {}).get("coordinates")) or {}
+    try:
+        ponto = (float(coord["longitude"]), float(coord["latitude"]))
+    except (KeyError, TypeError, ValueError):
+        ponto = None
+    return {
+        "cidade": dados.get("city") or "",
+        "uf": dados.get("state") or "",
+        "bairro": dados.get("neighborhood") or "",
+        "rua": dados.get("street") or "",
+        "ponto": ponto,
+    }
+
+
+# ---------------------------------------------------------------- decisao
+
+def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
+                         areas: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> dict[str, str]:
+    """resultado: nossa | neutra | outra_unidade | conferir"""
+    c = normalizar(cidade)
+    b = normalizar(bairro)
+    if c == "contagem":
+        return {"resultado": "nossa", "unidade": "Contagem", "motivo": "Contagem é toda nossa"}
+
+    if ponto and areas:
+        for area in areas:
+            if dentro_da_area(ponto, area):
+                if e_nossa(area):
+                    return {"resultado": "nossa", "unidade": "BH Centro-Sul", "motivo": f"dentro do mapa: {area['nome']}"}
+                return {"resultado": "outra_unidade", "unidade": "outra",
+                        "motivo": f"dentro da área de outra unidade: {area['nome'] or area['pasta']}"}
+        if c == "belo horizonte":
+            return {"resultado": "neutra", "unidade": "BH Centro-Sul", "motivo": "fora de qualquer área demarcada"}
+
+    if c == "belo horizonte":
+        if b in BAIRROS_BH_OUTRA_UNIDADE:
+            return {"resultado": "outra_unidade", "unidade": "outra", "motivo": f"bairro {bairro} é de outra unidade"}
+        if b in BAIRROS_BH_NOSSOS:
+            return {"resultado": "nossa", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro} está na lista"}
+
+    return {"resultado": "conferir", "unidade": "", "motivo": "não deu para confirmar pelo CEP; a equipe confere"}
+
+
+def verificar_cep(cep: str, consultar: Callable[[str], dict[str, Any] | None] = consultar_cep) -> dict[str, Any]:
+    info = consultar(cep)
+    if not info:
+        return {"cep": cep, "resultado": "conferir", "unidade": "", "motivo": "CEP não encontrado"}
+    decisao = classificar_endereco(info["cidade"], info["bairro"], info["ponto"], areas_do_mapa())
+    return {"cep": cep, "cidade": info["cidade"], "bairro": info["bairro"], "rua": info["rua"], **decisao}

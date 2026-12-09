@@ -52,6 +52,15 @@ O agente usa o recurso de fallback do servidor da Anthropic (`fallbacks: "defaul
 4. Settings > Networking > Generate Domain. A URL para o Aspa é `https://<domínio>/aspa`, com header `Authorization: Bearer <AGENTE_TOKEN>`.
 5. Conferir `https://<domínio>/saude`.
 
+## Área de atendimento pelo CEP
+
+`area.py` confere o CEP que o cliente digitar: Contagem é toda nossa; em BH, o CEP
+vira coordenada (BrasilAPI) e é testado contra os polígonos do mapa da rede em
+`areas.kml` (exportado do Google My Maps). Polígono com "Centro-Sul" no nome = nosso;
+outro polígono = outra unidade; fora de tudo = neutro (atendemos). Sem coordenada,
+usa a lista de bairros; sem nada, a equipe confere. Para trocar os nomes que contam
+como nossos: variável `AGENTE_AREAS_NOSSAS`.
+
 ## Falta para o piloto
 
 1. Respostas do Aspa: tempo limite da chamada, mensagens em sequência, como o atendente vê o resumo.
