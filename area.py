@@ -229,6 +229,26 @@ def geocodificar(rua: str, bairro: str, cidade: str, uf: str) -> Ponto | None:
 
 # ---------------------------------------------------------------- decisao
 
+# Regional de cada bairro de BH (Prefeitura). Usado quando o bairro nao esta nas listas acima.
+REGIONAIS_NOSSAS = {"centro-sul", "leste"}
+REGIONAIS_NEUTRAS = {"barreiro", "venda nova"}
+UNIDADES_PROVAVEIS = {"noroeste": "Prado ou Pampulha", "oeste": "Buritis ou Prado", "pampulha": "Pampulha",
+                      "norte": "Pampulha ou Cidade Nova", "nordeste": "Cidade Nova"}
+
+
+def _carregar_regionais() -> dict[str, str]:
+    import csv
+    arq = Path(__file__).with_name("bairros_bh_regionais.csv")
+    try:
+        with arq.open(encoding="utf-8") as f:
+            return {normalizar(l["nome"]): l["regional"] for l in csv.DictReader(f)}
+    except OSError:
+        return {}
+
+
+REGIONAL_DO_BAIRRO = _carregar_regionais()
+
+
 def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
                          areas: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> dict[str, str]:
     """resultado: nossa | neutra | outra_unidade | conferir"""
@@ -247,6 +267,21 @@ def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
             return {"resultado": "conferir", "unidade": "", "motivo": f"bairro {bairro}: a equipe confere"}
         if b in BAIRROS_BH_NOSSOS:
             return {"resultado": "nossa", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro} está na lista"}
+        regional = normalizar(REGIONAL_DO_BAIRRO.get(b, ""))
+        if regional in REGIONAIS_NOSSAS:
+            return {"resultado": "nossa", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro}, regional {regional}"}
+        if regional in REGIONAIS_NEUTRAS:
+            return {"resultado": "neutra", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro}, regional {regional} sem unidade"}
+        if regional in UNIDADES_PROVAVEIS:
+            # Regional de outras unidades: o mapa diz qual; se o mapa nao fechar, a equipe confere (nunca "atendemos").
+            if ponto and areas:
+                dentro = [a for a in areas if dentro_da_area(ponto, a)]
+                if dentro and not any(e_nossa(a) for a in dentro):
+                    nome = dentro[0]["nome"].strip().replace(", Belo Horizonte, MG", "").replace(", Belo Horizonte", "")
+                    return {"resultado": "outra_unidade", "unidade": f"Maria Brasileira {nome}",
+                            "motivo": f"bairro {bairro}, regional {regional}, dentro da área de {dentro[0]['nome'].strip()}"}
+            return {"resultado": "conferir", "unidade": "",
+                    "motivo": f"bairro {bairro}, regional {regional}: provavelmente da unidade {UNIDADES_PROVAVEIS[regional]}; a equipe confere"}
 
 
     if ponto and areas:

@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from area import achar_cep, classificar_endereco, ler_kml, verificar_cep  # noqa: E402
+from area import achar_cep, areas_do_mapa, classificar_endereco, ler_kml, verificar_cep  # noqa: E402
 from test_agente import ClienteFalso, corpo, decisao  # noqa: E402
 from agente import AgenteAspa  # noqa: E402
 
@@ -117,3 +117,10 @@ def test_cep_usa_bairro_dos_correios(monkeypatch):
     monkeypatch.setattr(area, "geocodificar", lambda *a: None)
     r = area.verificar_cep("30441000")
     assert (r["bairro"], r["resultado"], r["unidade"]) == ("Gutierrez", "outra_unidade", "Maria Brasileira Buritis")
+
+
+def test_bairro_de_regional_de_outra_unidade_nunca_vira_nosso():
+    r = classificar_endereco("Belo Horizonte", "João Pinheiro", None, areas_do_mapa())
+    assert r["resultado"] == "conferir" and "Prado" in r["motivo"]
+    r = classificar_endereco("Belo Horizonte", "João Pinheiro", (-43.993, -19.909), areas_do_mapa())
+    assert r["resultado"] == "outra_unidade"
