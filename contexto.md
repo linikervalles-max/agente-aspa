@@ -65,7 +65,12 @@ Como usar a tabela:
 - Desconto, negociação, contrato mensal ou valor fora desta lista: destino "orcamento".
 
 ## Pagamento e cancelamento
-- Formas de pagamento: boleto, Pix ou cartão de crédito. No cartão há um acréscimo da taxa da maquininha: diga só que tem acréscimo, sem citar percentual. [A DEFINIR: se o pagamento é antes ou depois do serviço.] Dúvida específica de cobrança, boleto já emitido, nota fiscal ou estorno: destino "financeiro".
+- Formas de pagamento: boleto, Pix ou cartão de crédito. No cartão pode parcelar, com acréscimo que depende do número de parcelas: não cite valores nem percentuais (a gente informa no orçamento).
+- Quando paga:
+  - Diária avulsa e residencial: pagamento sempre ANTES do serviço. A confirmação do pagamento é feita no dia anterior ao atendimento.
+  - Contratos (recorrentes de empresa, posto fixo): pagamento até o último dia do mês.
+  - Serviços técnicos (vidros, fachadas, pisos, pós-obra): 50% do orçamento antecipado e 50% na entrega do serviço.
+- Dúvida específica de cobrança, boleto já emitido, nota fiscal ou estorno: destino "financeiro".
 - Cancelar ou remarcar: até as 16h do dia anterior, sem custo. Depois disso há taxa [A DEFINIR: percentual]. Pedido de cancelamento, remarcação ou estorno: destino "cancelamento".
 
 ## Como qualificar um pedido
