@@ -42,8 +42,11 @@ def test_ponto_no_poligono():
 def test_sem_coordenada_usa_bairros():
     assert classificar_endereco("Belo Horizonte", "Funcionários", None, AREAS)["resultado"] == "nossa"
     assert classificar_endereco("Belo Horizonte", "Sion", None, AREAS)["resultado"] == "conferir"
-    assert classificar_endereco("Belo Horizonte", "Santa Efigênia", None, AREAS)["resultado"] == "outra_unidade"
-    assert classificar_endereco("Belo Horizonte", "Pampulha", None, AREAS)["resultado"] == "conferir"
+    assert classificar_endereco("Belo Horizonte", "Santa Efigênia", None, AREAS)["resultado"] == "conferir"
+    r = classificar_endereco("Belo Horizonte", "Gutierrez", None, AREAS)
+    assert (r["resultado"], r["unidade"]) == ("outra_unidade", "Maria Brasileira Buritis")
+    assert classificar_endereco("Belo Horizonte", "Barreiro", None, AREAS)["resultado"] == "neutra"
+    assert classificar_endereco("Belo Horizonte", "Jardim Montanhês", None, AREAS)["resultado"] == "conferir"
     assert classificar_endereco("Betim", "Centro", None, AREAS)["resultado"] == "conferir"
 
 

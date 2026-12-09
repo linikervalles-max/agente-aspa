@@ -45,12 +45,23 @@ TEMPO_CEP_S = float(os.environ.get("AGENTE_TEMPO_CEP_S", "3"))
 
 # Reserva para quando o CEP nao tem coordenada (lista aprovada em 05/12/2026).
 # Os quatro de BAIRROS_BH_CONFERIR ficam, no mapa da rede, na area "Belvedere".
+# Bairros cruzados com o mapa da rede em 09/12/2026 (centros aproximados).
 BAIRROS_BH_NOSSOS = [
     "centro", "savassi", "funcionarios", "lourdes", "santo agostinho", "barro preto",
-    "santo antonio", "cidade jardim",
+    "santo antonio", "cidade jardim", "boa viagem", "carmo", "sao pedro", "luxemburgo", "vila paris",
 ]
-BAIRROS_BH_CONFERIR = ["belvedere", "sion", "serra", "santa lucia"]
-BAIRROS_BH_OUTRA_UNIDADE = ["gutierrez", "prado", "santa efigenia"]
+BAIRROS_BH_CONFERIR = ["belvedere", "sion", "serra", "santa lucia", "anchieta", "cruzeiro", "mangabeiras",
+                       "sao bento", "coracao de jesus", "santa efigenia", "horto"]
+BAIRROS_BH_UNIDADE = {
+    **dict.fromkeys(["gutierrez", "buritis", "estoril", "havai", "nova suica", "barroca", "grajau",
+                     "betania", "salgado filho", "jardim america"], "Buritis"),
+    **dict.fromkeys(["prado", "calafate", "carlos prates"], "Prado"),
+    **dict.fromkeys(["cidade nova", "floresta", "santa tereza", "sagrada familia", "colegio batista",
+                     "lagoinha", "padre eustaquio", "caicara", "silveira", "uniao"], "Cidade Nova"),
+    **dict.fromkeys(["pampulha", "ouro preto", "castelo", "santa amelia", "bandeirantes", "sao luiz",
+                     "itapoa", "planalto"], "Pampulha"),
+}
+BAIRROS_BH_NEUTROS = ["barreiro", "venda nova"]
 
 CEP_RE = re.compile(r"(?<!\d)(\d{2})\.?(\d{3})-?(\d{3})(?!\d)")
 
@@ -214,14 +225,18 @@ def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
             if _bate(area, NOMES_CONFERIR):
                 return {"resultado": "conferir", "unidade": "", "motivo": f"área {area['nome'].strip()}: a equipe confere"}
         if dentro:
-            return {"resultado": "outra_unidade", "unidade": "outra",
+            nome = dentro[0]["nome"].strip().replace(", Belo Horizonte, MG", "").replace(", Belo Horizonte", "")
+            return {"resultado": "outra_unidade", "unidade": f"Maria Brasileira {nome}",
                     "motivo": f"dentro da área de outra unidade: {dentro[0]['nome'].strip()}"}
         if c == "belo horizonte":
             return {"resultado": "neutra", "unidade": "BH Centro-Sul", "motivo": "fora de qualquer área demarcada"}
 
     if c == "belo horizonte":
-        if b in BAIRROS_BH_OUTRA_UNIDADE:
-            return {"resultado": "outra_unidade", "unidade": "outra", "motivo": f"bairro {bairro} é de outra unidade"}
+        if b in BAIRROS_BH_UNIDADE:
+            return {"resultado": "outra_unidade", "unidade": f"Maria Brasileira {BAIRROS_BH_UNIDADE[b]}",
+                    "motivo": f"bairro {bairro} é da unidade {BAIRROS_BH_UNIDADE[b]}"}
+        if b in BAIRROS_BH_NEUTROS:
+            return {"resultado": "neutra", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro} sem unidade"}
         if b in BAIRROS_BH_CONFERIR:
             return {"resultado": "conferir", "unidade": "", "motivo": f"bairro {bairro}: a equipe confere"}
         if b in BAIRROS_BH_NOSSOS:
