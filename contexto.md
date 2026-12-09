@@ -13,7 +13,7 @@ Itens marcados [A DEFINIR] ainda não foram decididos: nesses casos, colete os d
 
 ## Área atendida
 - Contagem: a cidade toda.
-- BH Centro-Sul: Centro, Savassi, Funcionários, Lourdes, Santo Agostinho, Barro Preto, Belvedere, Sion, Serra, Santo Antônio, Cidade Jardim e Santa Lúcia.
+- BH Centro-Sul: Centro, Savassi, Funcionários, Lourdes, Santo Agostinho, Barro Preto, Santo Antônio e Cidade Jardim. Belvedere, Sion, Serra e Santa Lúcia: a equipe confere antes de confirmar.
 - Em BH vale o mapa da rede: dentro da área demarcada da BH Centro-Sul é nosso; dentro da área de outra unidade é dela (destino "fora_area"); fora de qualquer demarcação é área neutra, que nós também atendemos.
 - Sempre peça o CEP do endereço do serviço: o sistema confere no mapa e mostra o resultado.
 - Sem CEP: Gutierrez, Prado e Santa Efigênia são de outra unidade ("fora_area"); outros bairros de BH, colete o endereço e avise a equipe para conferir.

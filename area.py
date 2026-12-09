@@ -9,9 +9,13 @@ Regras (definidas por De em 09/12/2026):
   - O CEP do cliente vira coordenada (BrasilAPI v2) e passa pelo teste de ponto no
     poligono. Sem coordenada, cai na lista de bairros; sem isso, a equipe confere.
 
-O arquivo do mapa fica em areas.kml (ou no caminho de AGENTE_AREAS_KML). Os
-poligonos da nossa unidade sao reconhecidos pelo nome (AGENTE_AREAS_NOSSAS,
-trechos separados por virgula, sem diferenca de maiusculas e acentos).
+O arquivo do mapa fica em areas.kml (recorte da Grande BH do mapa oficial da rede
+"Mapas - Unidades"; ou no caminho de AGENTE_AREAS_KML). Os poligonos sao
+reconhecidos pelo nome (trechos separados por "|", sem diferenca de maiusculas e
+acentos):
+  AGENTE_AREAS_NOSSAS   -> nossos (padrao: "Centro, Belo Horizonte" e "Contagem, MG")
+  AGENTE_AREAS_CONFERIR -> a equipe confere antes (padrao: "Belvedere, Belo Horizonte",
+                           que inclui Belvedere, Sion, Serra e Santa Lucia: aguardando De)
 """
 
 from __future__ import annotations
@@ -31,16 +35,21 @@ log = logging.getLogger("agente_aspa.area")
 
 PASTA = Path(__file__).resolve().parent
 ARQUIVO_KML = Path(os.environ.get("AGENTE_AREAS_KML", PASTA / "areas.kml"))
-NOMES_NOSSOS = [
-    n.strip() for n in os.environ.get("AGENTE_AREAS_NOSSAS", "centro-sul,centro sul,centrosul").split(",") if n.strip()
-]
+def _lista(var: str, padrao: str) -> list[str]:
+    return [n.strip() for n in os.environ.get(var, padrao).split("|") if n.strip()]
+
+
+NOMES_NOSSOS = _lista("AGENTE_AREAS_NOSSAS", "centro, belo horizonte|contagem, mg")
+NOMES_CONFERIR = _lista("AGENTE_AREAS_CONFERIR", "belvedere, belo horizonte")
 TEMPO_CEP_S = float(os.environ.get("AGENTE_TEMPO_CEP_S", "3"))
 
 # Reserva para quando o CEP nao tem coordenada (lista aprovada em 05/12/2026).
+# Os quatro de BAIRROS_BH_CONFERIR ficam, no mapa da rede, na area "Belvedere".
 BAIRROS_BH_NOSSOS = [
     "centro", "savassi", "funcionarios", "lourdes", "santo agostinho", "barro preto",
-    "belvedere", "sion", "santo antonio", "serra", "cidade jardim", "santa lucia",
+    "santo antonio", "cidade jardim",
 ]
+BAIRROS_BH_CONFERIR = ["belvedere", "sion", "serra", "santa lucia"]
 BAIRROS_BH_OUTRA_UNIDADE = ["gutierrez", "prado", "santa efigenia"]
 
 CEP_RE = re.compile(r"(?<!\d)(\d{2})\.?(\d{3})-?(\d{3})(?!\d)")
@@ -117,9 +126,13 @@ def dentro_da_area(p: Ponto, area: dict[str, Any]) -> bool:
     return _dentro_do_anel(p, externo) and not any(_dentro_do_anel(p, b) for b in buracos)
 
 
+def _bate(area: dict[str, Any], nomes: list[str]) -> bool:
+    rotulo = normalizar(area["nome"])
+    return any(normalizar(n) in rotulo for n in nomes)
+
+
 def e_nossa(area: dict[str, Any]) -> bool:
-    rotulo = normalizar(f"{area['pasta']} {area['nome']}")
-    return any(normalizar(n) in rotulo for n in NOMES_NOSSOS)
+    return _bate(area, NOMES_NOSSOS)
 
 
 @lru_cache(maxsize=1)
@@ -170,18 +183,25 @@ def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
         return {"resultado": "nossa", "unidade": "Contagem", "motivo": "Contagem é toda nossa"}
 
     if ponto and areas:
-        for area in areas:
-            if dentro_da_area(ponto, area):
-                if e_nossa(area):
-                    return {"resultado": "nossa", "unidade": "BH Centro-Sul", "motivo": f"dentro do mapa: {area['nome']}"}
-                return {"resultado": "outra_unidade", "unidade": "outra",
-                        "motivo": f"dentro da área de outra unidade: {area['nome'] or area['pasta']}"}
+        dentro = [a for a in areas if dentro_da_area(ponto, a)]
+        for area in dentro:  # se houver sobreposicao, a nossa vence
+            if e_nossa(area):
+                unidade = "Contagem" if "contagem" in normalizar(area["nome"]) else "BH Centro-Sul"
+                return {"resultado": "nossa", "unidade": unidade, "motivo": f"dentro do mapa: {area['nome'].strip()}"}
+        for area in dentro:
+            if _bate(area, NOMES_CONFERIR):
+                return {"resultado": "conferir", "unidade": "", "motivo": f"área {area['nome'].strip()}: a equipe confere"}
+        if dentro:
+            return {"resultado": "outra_unidade", "unidade": "outra",
+                    "motivo": f"dentro da área de outra unidade: {dentro[0]['nome'].strip()}"}
         if c == "belo horizonte":
             return {"resultado": "neutra", "unidade": "BH Centro-Sul", "motivo": "fora de qualquer área demarcada"}
 
     if c == "belo horizonte":
         if b in BAIRROS_BH_OUTRA_UNIDADE:
             return {"resultado": "outra_unidade", "unidade": "outra", "motivo": f"bairro {bairro} é de outra unidade"}
+        if b in BAIRROS_BH_CONFERIR:
+            return {"resultado": "conferir", "unidade": "", "motivo": f"bairro {bairro}: a equipe confere"}
         if b in BAIRROS_BH_NOSSOS:
             return {"resultado": "nossa", "unidade": "BH Centro-Sul", "motivo": f"bairro {bairro} está na lista"}
 

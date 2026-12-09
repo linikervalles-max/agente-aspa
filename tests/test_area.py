@@ -14,10 +14,10 @@ from agente import AgenteAspa  # noqa: E402
 KML = """<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Areas</name>
 <Folder><name>Unidades BH</name>
-<Placemark><name>BH Centro-Sul</name><Polygon><outerBoundaryIs><LinearRing><coordinates>
+<Placemark><name>Centro, Belo Horizonte, MG</name><Polygon><outerBoundaryIs><LinearRing><coordinates>
 -43.96,-19.95,0 -43.92,-19.95,0 -43.92,-19.91,0 -43.96,-19.91,0 -43.96,-19.95,0
 </coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
-<Placemark><name>BH Leste</name><Polygon><outerBoundaryIs><LinearRing><coordinates>
+<Placemark><name>Prado, Belo Horizonte, MG</name><Polygon><outerBoundaryIs><LinearRing><coordinates>
 -43.92,-19.93,0 -43.88,-19.93,0 -43.88,-19.89,0 -43.92,-19.89,0 -43.92,-19.93,0
 </coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
 </Folder></Document></kml>"""
@@ -25,7 +25,7 @@ AREAS = tuple(ler_kml(KML))
 
 
 def test_le_o_mapa():
-    assert [a["nome"] for a in AREAS] == ["BH Centro-Sul", "BH Leste"]
+    assert [a["nome"] for a in AREAS] == ["Centro, Belo Horizonte, MG", "Prado, Belo Horizonte, MG"]
 
 
 def test_contagem_inteira_e_nossa():
@@ -41,6 +41,7 @@ def test_ponto_no_poligono():
 
 def test_sem_coordenada_usa_bairros():
     assert classificar_endereco("Belo Horizonte", "Funcionários", None, AREAS)["resultado"] == "nossa"
+    assert classificar_endereco("Belo Horizonte", "Sion", None, AREAS)["resultado"] == "conferir"
     assert classificar_endereco("Belo Horizonte", "Santa Efigênia", None, AREAS)["resultado"] == "outra_unidade"
     assert classificar_endereco("Belo Horizonte", "Pampulha", None, AREAS)["resultado"] == "conferir"
     assert classificar_endereco("Betim", "Centro", None, AREAS)["resultado"] == "conferir"
@@ -80,3 +81,27 @@ def test_falha_no_cep_nao_derruba_o_atendimento():
     out = AgenteAspa(cliente=cli, documento="doc", verificar_area=quebra).processar(corpo("30150000"))
     assert out["messages"] == [{"text": "Certo!"}]
     assert out["context"]["area"]["resultado"] == "conferir"
+
+
+# ---- mapa real da rede (areas.kml), com pontos aproximados de cada bairro
+MAPA = tuple(ler_kml((Path(__file__).resolve().parents[1] / "areas.kml").read_bytes()))
+
+
+def _bh(lon, lat):
+    return classificar_endereco("Belo Horizonte", "", (lon, lat), MAPA)["resultado"]
+
+
+def test_mapa_real_centro_sul_e_nosso():
+    for lon, lat in [(-43.9378, -19.9191), (-43.9345, -19.9380), (-43.9445, -19.9300), (-43.9500, -19.9220)]:
+        assert _bh(lon, lat) == "nossa"  # Praça Sete, Savassi, Lourdes, Barro Preto
+
+
+def test_mapa_real_outras_unidades():
+    assert _bh(-43.9620, -19.9230) == "outra_unidade"  # Prado
+    assert _bh(-43.9700, -19.8530) == "outra_unidade"  # Pampulha
+    assert _bh(-44.0280, -19.9760) == "neutra"  # Barreiro: sem demarcação
+
+
+def test_mapa_real_belvedere_fica_para_conferir():
+    assert _bh(-43.9440, -19.9760) == "conferir"  # Belvedere
+    assert _bh(-43.9330, -19.9530) == "conferir"  # Sion

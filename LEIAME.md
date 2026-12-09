@@ -56,10 +56,12 @@ O agente usa o recurso de fallback do servidor da Anthropic (`fallbacks: "defaul
 
 `area.py` confere o CEP que o cliente digitar: Contagem é toda nossa; em BH, o CEP
 vira coordenada (BrasilAPI) e é testado contra os polígonos do mapa da rede em
-`areas.kml` (exportado do Google My Maps). Polígono com "Centro-Sul" no nome = nosso;
-outro polígono = outra unidade; fora de tudo = neutro (atendemos). Sem coordenada,
-usa a lista de bairros; sem nada, a equipe confere. Para trocar os nomes que contam
-como nossos: variável `AGENTE_AREAS_NOSSAS`.
+`areas.kml` (recorte da Grande BH do mapa oficial da rede "Mapas - Unidades").
+"Centro, Belo Horizonte, MG" e "Contagem, MG" = nossos; "Belvedere, Belo Horizonte, MG"
+= a equipe confere (aguardando decisão); outro polígono = outra unidade; fora de tudo
+= neutro (atendemos). Sem coordenada, usa a lista de bairros; sem nada, a equipe
+confere. Para mudar sem mexer no código: variáveis `AGENTE_AREAS_NOSSAS` e
+`AGENTE_AREAS_CONFERIR` (nomes separados por "|").
 
 ## Falta para o piloto
 
