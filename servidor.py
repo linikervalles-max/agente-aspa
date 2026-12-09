@@ -94,8 +94,10 @@ def _resposta_eco(corpo: dict) -> dict:
         ctx = {}
     n = int(ctx.get("n", 0)) + 1
     texto = (msg.get("text") or "").strip()
+    if ctx.get("transferido"):  # conversa anterior foi transferida: recomeca a contagem
+        n = 1
     if texto.lower() == "humano":
-        return {"context": {"n": n}, "messages": [{"text": "Teste: transferindo para humano."}], "variable": "humano"}
+        return {"context": {"n": n, "transferido": True}, "messages": [{"text": "Teste: transferindo para humano."}], "variable": "humano"}
     return {"context": {"n": n}, "messages": [{"text": f'Teste {n}: recebi "{texto or msg.get("type")}".'}]}
 
 

@@ -123,4 +123,27 @@ def test_servidor_aceita_bearer_e_modo_eco(monkeypatch):
     r1 = c.post("/aspa", json=corpo("Oi"), headers=h).json()
     assert r1["messages"] == [{"text": 'Teste 1: recebi "Oi".'}]
     r2 = c.post("/aspa", json=corpo("humano", context=r1["context"]), headers=h).json()
-    assert r2["variable"] == "humano" and r2["context"] == {"n": 2}
+    assert r2["variable"] == "humano" and r2["context"] == {"n": 2, "transferido": True}
+
+
+def test_conversa_nova_depois_de_transferir():
+    cli = ClienteFalso([decisao(["Vou te passar."], destino="humano", resumo="quer falar com gente"),
+                        decisao(["Olá de novo!"])])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("quero falar com alguém"))
+    assert out1["variable"] == "humano" and out1["context"]["transferido"] == "humano"
+    out2 = ag.processar(corpo("oi", context=out1["context"]))
+    ctx = out2["context"]
+    assert "transferido" not in ctx
+    assert [h["texto"] for h in ctx["historico"]] == ["oi", "Olá de novo!"]
+    assert ctx["anterior"]["resumo"] == "quer falar com gente"
+    assert "Atendimento anterior" in json.dumps(cli.chamadas[1]["messages"], ensure_ascii=False)
+
+
+def test_conversa_parada_ha_muito_tempo_recomeca():
+    cli = ClienteFalso([decisao(["Oi!"]), decisao(["Oi de novo!"])])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    ctx = ag.processar(corpo("oi"))["context"]
+    ctx["ultima_em"] -= 13 * 3600
+    ctx2 = ag.processar(corpo("oi", context=ctx))["context"]
+    assert len(ctx2["historico"]) == 2 and ctx2["anterior"]["terminou"] == "parada"

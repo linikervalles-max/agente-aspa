@@ -30,6 +30,9 @@ MODELO = os.environ.get("AGENTE_MODELO", "claude-opus-5-5")
 ESFORCO = os.environ.get("AGENTE_ESFORCO", "low")  # atendimento em chat: rapido
 TEMPO_MAXIMO_S = float(os.environ.get("AGENTE_TEMPO_MAXIMO_S", "20"))
 MAX_HISTORICO = 30  # mensagens guardadas no context
+# O Aspa guarda o context por contato, mesmo depois de transferir. Conversa nova
+# comeca quando a anterior foi transferida ou ficou parada por este tempo.
+HORAS_CONVERSA_NOVA = float(os.environ.get("AGENTE_HORAS_CONVERSA_NOVA", "12"))
 CONTEXTO_VERSAO = 1
 
 # Destinos de transferencia. Cada um precisa de um caminho na automacao do Aspa.
@@ -156,6 +159,24 @@ def ler_contexto(bruto: Any, phone: str) -> dict[str, Any]:
     return _contexto_inicial(phone)
 
 
+def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -> dict[str, Any]:
+    """Zera o historico se a conversa anterior foi transferida ou esta parada ha muito
+    tempo. Guarda so um resumo do atendimento anterior, para o agente saber o contexto."""
+    ultima = ctx.get("ultima_em") or 0
+    parada = ultima and (agora - ultima) > HORAS_CONVERSA_NOVA * 3600
+    if not (ctx.get("transferido") or parada):
+        return ctx
+    novo = _contexto_inicial(phone)
+    if ctx.get("historico"):
+        novo["anterior"] = {
+            "terminou": "transferida para a equipe" if ctx.get("transferido") else "parada",
+            "destino": ctx.get("transferido") or "",
+            "resumo": ctx.get("resumo_para_equipe", ""),
+            "pedido": ctx.get("pedido", {}),
+        }
+    return novo
+
+
 def _conteudo_do_cliente(message: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     """Converte a mensagem do Aspa em blocos para o Claude e um texto para o historico."""
     tipo = (message.get("type") or "").lower()
@@ -187,6 +208,9 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]]) 
     if msgs and msgs[0]["role"] != "user":
         msgs.insert(0, {"role": "user", "content": "[início da conversa]"})
     estado = "Dados do pedido já coletados: " + json.dumps(ctx["pedido"], ensure_ascii=False, sort_keys=True)
+    if ctx.get("anterior"):
+        estado += "\nAtendimento anterior deste cliente (conversa já encerrada): " + json.dumps(
+            ctx["anterior"], ensure_ascii=False, sort_keys=True)
     if ctx.get("area"):
         estado += "\nÁrea conferida pelo CEP: " + json.dumps(ctx["area"], ensure_ascii=False, sort_keys=True)
     atual = [*blocos_atuais, {"type": "text", "text": estado}]
@@ -233,7 +257,9 @@ class AgenteAspa:
         inicio = time.monotonic()
         phone = str(corpo.get("phone") or "")
         message = corpo.get("message") or {}
-        ctx = ler_contexto(corpo.get("context"), phone)
+        agora = time.time()
+        ctx = iniciar_conversa_se_preciso(ler_contexto(corpo.get("context"), phone), phone, agora)
+        ctx["ultima_em"] = agora
 
         if (message.get("type") or "").lower() == "audio":
             # Transcricao de audio fica para a proxima versao.
@@ -255,6 +281,7 @@ class AgenteAspa:
             log.exception("falha ao decidir; transferindo para humano")
             ctx["historico"].append({"de": "cliente", "texto": texto_hist})
             ctx["resumo_para_equipe"] = "O agente teve uma falha técnica. Ler a conversa."
+            ctx["transferido"] = "humano"
             return {"context": ctx, "messages": [{"text": MENSAGEM_FALHA}], "variable": "humano"}
 
         textos = [t.strip() for t in decisao.get("mensagens", []) if t and t.strip()][:3]
@@ -272,6 +299,7 @@ class AgenteAspa:
         destino = decisao.get("destino", "continuar")
         if destino in DESTINOS:
             ctx["resumo_para_equipe"] = decisao.get("resumo_para_equipe", "")
+            ctx["transferido"] = destino
             saida["variable"] = destino
         log.info("phone=%s destino=%s tempo=%.1fs", phone[-4:], destino, time.monotonic() - inicio)
         return saida
