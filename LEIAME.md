@@ -1,0 +1,61 @@
+# Agente de IA da Maria Brasileira no Aspa (protótipo)
+
+Protótipo do agente que atende os clientes no WhatsApp pelo step "Agente de IA" do Aspa.
+Ainda **não está ligado a nenhum número**: só roda em teste, com conversas simuladas.
+
+## Como funciona
+
+1. O cliente escreve no WhatsApp. O Aspa chama `POST /aspa?token=...` com a mensagem, o telefone e o `context`.
+2. O agente monta a conversa a partir do `context`, lê o `contexto.md` (regras, serviços, área, preços) e pede ao Claude uma decisão em JSON: mensagens para o cliente, destino e dados do pedido.
+3. Responde ao Aspa na mesma requisição: `context` atualizado, `messages` e, quando precisa de uma pessoa, `variable`.
+
+Destinos (`variable`): `orcamento`, `reclamacao`, `cancelamento`, `financeiro`, `rh`, `humano`, `fora_area`.
+Cada um precisa de um caminho na automação do Aspa, depois do step do agente.
+
+Proteções:
+- Qualquer falha (Claude fora do ar, demora, resposta estranha) devolve um aviso educado e `variable: humano`, para ninguém ficar sem resposta.
+- Áudio ainda não é transcrito: o agente pede para o cliente escrever.
+- Máximo de 3 mensagens por vez; histórico guardado de até 30 mensagens.
+- `AGENTE_LIGADO=0` desliga o agente na hora: tudo vai direto para a equipe.
+- A URL exige um token (`AGENTE_TOKEN`), enviado pelo Aspa no header `Authorization: Bearer <token>`.
+- `AGENTE_MODO=eco` liga um modo de teste sem IA (responde "Teste N: recebi ..." e transfere se o cliente escrever "humano"), para validar a integração com o Aspa antes de ter a chave da Anthropic.
+
+## Arquivos
+
+| Arquivo | O que é |
+|---|---|
+| `agente.py` | Lógica do agente e regras de transferência |
+| `servidor.py` | Servidor HTTP que o Aspa chama |
+| `contexto.md` | O que o agente sabe. Atualizar quando a Parte B do documento de contexto for preenchida |
+| `simular.py` | Conversa de teste no terminal, imitando o Aspa |
+| `tests/` | Testes do contrato com o Aspa (não chamam o Claude) |
+
+## Rodar
+
+```bash
+pip install -r requirements.txt
+pytest -q tests                        # testes, sem custo
+ant auth login   # ou defina ANTHROPIC_API_KEY
+python simular.py                      # conversa de teste (usa a API, tem custo pequeno)
+AGENTE_TOKEN=um-segredo uvicorn servidor:app --port 8080
+```
+
+Configurações (variáveis de ambiente): `AGENTE_MODELO` (padrão `claude-opus-5-5`), `AGENTE_ESFORCO` (padrão `low`, para responder rápido), `AGENTE_TEMPO_MAXIMO_S` (padrão 20), `AGENTE_CONTEXTO` (caminho do contexto), `AGENTE_TOKEN`, `AGENTE_LIGADO`.
+
+O agente usa o recurso de fallback do servidor da Anthropic (`fallbacks: "default"`): se o modelo principal recusar uma resposta, outro modelo responde na mesma chamada.
+
+## Publicar (Railway)
+
+1. Conta no Railway, plano Hobby (US$ 5/mês com US$ 5 de uso incluso; o serviço fica sempre ligado).
+2. New Project > Deploy from GitHub repo > escolher o repositório do agente. O `Procfile` já diz como iniciar.
+3. Em Variables: `AGENTE_TOKEN` (um segredo longo e aleatório), `AGENTE_MODO=eco` para o primeiro teste. Depois `AGENTE_MODO=ia` e `ANTHROPIC_API_KEY`.
+4. Settings > Networking > Generate Domain. A URL para o Aspa é `https://<domínio>/aspa`, com header `Authorization: Bearer <AGENTE_TOKEN>`.
+5. Conferir `https://<domínio>/saude`.
+
+## Falta para o piloto
+
+1. Respostas do Aspa: tempo limite da chamada, mensagens em sequência, como o atendente vê o resumo.
+2. Parte B do contexto (preços, pagamento, cancelamento, notas fiscais).
+3. Hospedagem sempre ligada com HTTPS (ex.: Cloud Run, Railway, Render) e chave da API da Anthropic.
+4. Transcrição de áudio.
+5. Rodada de conversas simuladas com a equipe antes de ligar para clientes reais.

@@ -1,0 +1,6 @@
+anthropic>=2.18
+fastapi>=0.115
+uvicorn>=0.30
+# testes
+pytest
+httpx

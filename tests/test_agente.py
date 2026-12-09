@@ -1,0 +1,126 @@
+"""Testes do contrato com o Aspa, sem chamar o Claude (cliente falso)."""
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from agente import AgenteAspa, MENSAGEM_AUDIO, MENSAGEM_FALHA  # noqa: E402
+
+PEDIDO_VAZIO = {
+    "nome": "", "unidade": "", "servico": "", "tipo_espaco": "", "bairro": "",
+    "cidade": "", "tamanho": "", "data_desejada": "", "empresa": "", "fotos_recebidas": 0,
+}
+
+
+class ClienteFalso:
+    def __init__(self, decisoes):
+        self.decisoes = list(decisoes)
+        self.chamadas = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **kw):
+        self.chamadas.append(kw)
+        d = self.decisoes.pop(0)
+        if isinstance(d, Exception):
+            raise d
+        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(d))])
+
+
+def decisao(msgs, destino="continuar", resumo="", **pedido):
+    return {"mensagens": msgs, "destino": destino, "resumo_para_equipe": resumo, "pedido": {**PEDIDO_VAZIO, **pedido}}
+
+
+def corpo(texto=None, tipo="text", context=None, attachment=None):
+    return {"message": {"type": tipo, "text": texto, "attachment": attachment}, "phone": "5531999990000", "context": context}
+
+
+def test_primeira_mensagem_cria_contexto_e_responde():
+    cli = ClienteFalso([decisao(["Olá! Aqui é da Maria Brasileira. Como posso ajudar?"])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Oi, quero orçamento"))
+    assert out["messages"] == [{"text": "Olá! Aqui é da Maria Brasileira. Como posso ajudar?"}]
+    assert "variable" not in out
+    assert out["context"]["historico"][0] == {"de": "cliente", "texto": "Oi, quero orçamento"}
+
+
+def test_contexto_volta_e_historico_vai_ao_modelo():
+    cli = ClienteFalso([decisao(["Qual o bairro?"], servico="vidros"), decisao(["Perfeito!"], bairro="Savassi")])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("Limpeza de vidros"))
+    out2 = ag.processar(corpo("Savassi", context=json.dumps(out1["context"])))  # Aspa pode devolver como string
+    msgs = cli.chamadas[1]["messages"]
+    assert msgs[0]["role"] == "user" and "Limpeza de vidros" in msgs[0]["content"]
+    assert msgs[1] == {"role": "assistant", "content": "Qual o bairro?"}
+    assert out2["context"]["pedido"]["bairro"] == "Savassi"
+
+
+def test_transferencia_define_variable_e_resumo():
+    cli = ClienteFalso([decisao(["Sinto muito! Já passei para a equipe."], "reclamacao", "Cliente reclama de atraso")])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("A moça não veio!"))
+    assert out["variable"] == "reclamacao"
+    assert out["context"]["resumo_para_equipe"] == "Cliente reclama de atraso"
+
+
+def test_falha_do_modelo_transfere_para_humano():
+    cli = ClienteFalso([RuntimeError("timeout")])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Oi"))
+    assert out["variable"] == "humano"
+    assert out["messages"] == [{"text": MENSAGEM_FALHA}]
+
+
+def test_audio_pede_texto_sem_chamar_modelo():
+    cli = ClienteFalso([])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo(tipo="audio", attachment="https://x/a.ogg"))
+    assert out["messages"] == [{"text": MENSAGEM_AUDIO}]
+    assert cli.chamadas == []
+
+
+def test_foto_vai_como_imagem():
+    cli = ClienteFalso([decisao(["Recebi a foto, obrigado!"], fotos_recebidas=1)])
+    AgenteAspa(cliente=cli, documento="doc").processar(corpo(tipo="midia", attachment="https://x/f.jpg"))
+    blocos = cli.chamadas[0]["messages"][-1]["content"]
+    assert blocos[0] == {"type": "image", "source": {"type": "url", "url": "https://x/f.jpg"}}
+
+
+def test_no_maximo_tres_mensagens_e_destino_invalido_ignorado():
+    cli = ClienteFalso([decisao(["1", "2", "3", "4"], "inventado")])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Oi"))
+    assert len(out["messages"]) == 3
+    assert "variable" not in out
+
+
+def test_resposta_vazia_transfere():
+    cli = ClienteFalso([decisao([" "])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Oi"))
+    assert out["variable"] == "humano"
+
+
+def test_servidor_exige_token(monkeypatch):
+    monkeypatch.setenv("AGENTE_TOKEN", "segredo")
+    import importlib
+    import servidor
+    importlib.reload(servidor)
+    from fastapi.testclient import TestClient
+    servidor._agente = AgenteAspa(cliente=ClienteFalso([decisao(["Olá!"])]), documento="doc")
+    c = TestClient(servidor.app)
+    assert c.post("/aspa", json=corpo("Oi")).status_code == 401
+    r = c.post("/aspa?token=segredo", json=corpo("Oi"))
+    assert r.status_code == 200 and r.json()["messages"] == [{"text": "Olá!"}]
+
+
+def test_servidor_aceita_bearer_e_modo_eco(monkeypatch):
+    monkeypatch.setenv("AGENTE_TOKEN", "segredo")
+    monkeypatch.setenv("AGENTE_MODO", "eco")
+    import importlib
+    import servidor
+    importlib.reload(servidor)
+    from fastapi.testclient import TestClient
+    c = TestClient(servidor.app)
+    h = {"Authorization": "Bearer segredo"}
+    assert c.post("/aspa", json=corpo("Oi"), headers={"Authorization": "Bearer errado"}).status_code == 401
+    r1 = c.post("/aspa", json=corpo("Oi"), headers=h).json()
+    assert r1["messages"] == [{"text": 'Teste 1: recebi "Oi".'}]
+    r2 = c.post("/aspa", json=corpo("humano", context=r1["context"]), headers=h).json()
+    assert r2["variable"] == "humano" and r2["context"] == {"n": 2}
