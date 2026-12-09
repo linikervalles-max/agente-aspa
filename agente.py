@@ -310,6 +310,28 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
     return msgs
 
 
+CHAVE_PIX = "896c1503-a323-4ad9-9d6c-b7367f7da6ae"
+
+
+def _chave_pix_sozinha(textos: list[str]) -> list[str]:
+    """A chave Pix vai sempre numa mensagem so dela, para o cliente copiar e colar."""
+    if not any(CHAVE_PIX in t for t in textos):
+        return textos
+    saida: list[str] = []
+    for t in textos:
+        if CHAVE_PIX in t and t.strip() != CHAVE_PIX:
+            resto = re.sub(r"((a|minha|nossa)\s+)?chave(\s+pix)?(\s+(é|e))?\s*:?\s*" + re.escape(CHAVE_PIX),
+                           "a chave vai logo abaixo", t, flags=re.IGNORECASE)
+            resto = resto.replace(CHAVE_PIX, "a chave vai logo abaixo")
+            resto = re.sub(r"\s+", " ", resto).strip(" :-")
+            if resto:
+                saida.append(resto[0].upper() + resto[1:])
+            saida.append(CHAVE_PIX)
+        else:
+            saida.append(t)
+    return saida
+
+
 class AgenteAspa:
     def __init__(self, cliente: Any | None = None, documento: str | None = None,
                  verificar_area: Any | None = None):
@@ -391,7 +413,7 @@ class AgenteAspa:
             ctx["transferido"] = "humano"
             return {"context": ctx, "messages": [{"text": MENSAGEM_FALHA}], "variable": "humano"}
 
-        textos = [t.strip() for t in decisao.get("mensagens", []) if t and t.strip()][:2]
+        textos = _chave_pix_sozinha([t.strip() for t in decisao.get("mensagens", []) if t and t.strip()][:2])
         if not textos:
             textos = [MENSAGEM_FALHA]
             decisao["destino"] = "humano"

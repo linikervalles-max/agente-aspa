@@ -298,3 +298,10 @@ def test_area_consultada_com_regra_antiga_e_conferida_de_novo():
     cli = ClienteFalso([decisao(["Esse endereço é da unidade Prado."])])
     out = AgenteAspa(cliente=cli, documento="doc", verificar_area=area).processar(corpo("tem certeza?", context=velho))
     assert chamadas == ["30530020"] and out["context"]["area"]["resultado"] == "outra_unidade"
+
+
+def test_chave_pix_vai_sozinha():
+    cli = ClienteFalso([decisao(["Pode pagar no Pix, a chave é 896c1503-a323-4ad9-9d6c-b7367f7da6ae. Me manda o comprovante aqui."])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("como pago?"))
+    textos = [m["text"] for m in out["messages"]]
+    assert textos[-1] == "896c1503-a323-4ad9-9d6c-b7367f7da6ae" and "896c" not in textos[0]
