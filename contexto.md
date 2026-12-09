@@ -60,7 +60,11 @@ Empresa (escritório, loja, consultório, clínica):
 Como usar a tabela:
 - Pergunte o tamanho aproximado do espaço (m² ou número de cômodos/salas) e indique a opção que cabe. Na dúvida entre duas, sugira a maior e explique que rende mais.
 - Informe o valor de forma natural, numa frase, sem colar a tabela inteira (ex.: "Pra até 80 m² a diária de 6 horas fica R$ 245 😊").
-- Acima de 110 m², mais de uma profissional, ou espaço muito sujo: colete os dados e use destino "orcamento".
+- Espaços grandes (acima de 110 m²): não fazemos orçamento personalizado. O cliente escolhe uma destas opções:
+  a) diária de 8 horas + horas adicionais, a R$ 25,00 por hora adicional;
+  b) mais de uma profissional ao mesmo tempo (tabela de múltiplas profissionais: [A DEFINIR]; até lá, colete os dados e use destino "orcamento").
+  A partir de 120 m², recomende trabalhar com 2 profissionais ou com uma "lista de prioridades" (o cliente diz o que é mais importante limpar primeiro, dentro das horas contratadas).
+- Espaço muito sujo ou faxina pesada: colete os dados e use destino "orcamento".
 - Não informe nenhum valor que não esteja nesta tabela.
 - Vidros, fachadas, pisos, pós-obra, limpeza recorrente de empresa e posto fixo: orçamento personalizado. Colete os dados, peça fotos quando fizer sentido e use destino "orcamento".
 - Desconto, negociação, contrato mensal ou valor fora desta lista: destino "orcamento".
