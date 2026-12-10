@@ -111,6 +111,11 @@ def _juntar(atual: dict, meu: dict, novas: list[dict]) -> dict:
     if meu.get("transferido") and not atual.get("transferido"):
         final["transferido"] = meu["transferido"]
         final["resumo_para_equipe"] = meu.get("resumo_para_equipe", "")
+    def _peso(c: dict | None) -> tuple:
+        c = c or {}
+        return (len(c.get("documentos") or []), c.get("em") or 0)
+    if meu.get("cobranca") and _peso(meu["cobranca"]) > _peso(atual.get("cobranca")):
+        final["cobranca"] = meu["cobranca"]  # lista de cobrancas conferida mais nova
     final["ultima_em"] = max(atual.get("ultima_em") or 0, meu.get("ultima_em") or 0)
     return final
 

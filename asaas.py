@@ -1,0 +1,158 @@
+"""Leitura de cobrancas no Asaas para o agente reenviar boleto ou Pix copia e cola.
+
+So le (GET): nao cria, nao altera e nao cancela nada. A chave fica na variavel
+ASAAS_API_KEY do Railway (de preferencia so com permissao de leitura de Cobrancas e
+Clientes) e ASAAS_AMBIENTE escolhe "sandbox" (padrao) ou "producao".
+
+Seguranca: so libera cobranca quando o CPF/CNPJ informado existe no Asaas E o
+telefone do WhatsApp bate com o celular ou telefone do cadastro. Caso contrario
+a resposta e sempre a mesma ("nao_confere"), sem dizer se o CPF e cliente.
+
+Docs: https://docs.asaas.com/reference/comece-por-aqui
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+from typing import Any
+
+import httpx
+
+log = logging.getLogger("agente_aspa.asaas")
+
+URLS = {"sandbox": "https://api-sandbox.asaas.com/v3", "producao": "https://api.asaas.com/v3"}
+PREFIXOS = {"sandbox": "$aact_hmlg_", "producao": "$aact_prod_"}
+TEMPO_S = float(os.environ.get("ASAAS_TEMPO_S", "6"))
+MAX_COBRANCAS = 5
+EM_ABERTO = ("PENDING", "OVERDUE")
+
+
+def _ambiente() -> str:
+    amb = (os.environ.get("ASAAS_AMBIENTE") or "sandbox").strip().lower()
+    return "producao" if amb in ("producao", "produção", "production", "prod") else "sandbox"
+
+
+def _chave() -> str:
+    return (os.environ.get("ASAAS_API_KEY") or "").strip()
+
+
+def ligado() -> bool:
+    """Ligado so com chave do mesmo ambiente (evita usar chave de producao no sandbox e vice-versa)."""
+    chave = _chave()
+    if not chave:
+        return False
+    if not chave.startswith(PREFIXOS[_ambiente()]):
+        log.error("ASAAS_API_KEY nao e do ambiente %s: integracao desligada", _ambiente())
+        return False
+    return True
+
+
+def so_digitos(texto: str) -> str:
+    return re.sub(r"\D", "", texto or "")
+
+
+def cpf_valido(cpf: str) -> bool:
+    d = so_digitos(cpf)
+    if len(d) != 11 or d == d[0] * 11:
+        return False
+    for n in (9, 10):
+        soma = sum(int(d[i]) * (n + 1 - i) for i in range(n))
+        if (soma * 10 % 11) % 10 != int(d[n]):
+            return False
+    return True
+
+
+def cnpj_valido(cnpj: str) -> bool:
+    d = so_digitos(cnpj)
+    if len(d) != 14 or d == d[0] * 14:
+        return False
+    pesos = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    for n in (12, 13):
+        p = pesos if n == 12 else [6, *pesos]
+        resto = sum(int(d[i]) * p[i] for i in range(n)) % 11
+        if (0 if resto < 2 else 11 - resto) != int(d[n]):
+            return False
+    return True
+
+
+def documento_valido(doc: str) -> bool:
+    return cpf_valido(doc) or cnpj_valido(doc)
+
+
+_DOC = re.compile(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}|\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}")
+
+
+def mascarar_documentos(texto: str) -> str:
+    """Esconde CPF/CNPJ validos no texto guardado (historico e painel): 123.***.***-00."""
+    def troca(m: re.Match) -> str:
+        d = so_digitos(m.group(0))
+        if not documento_valido(d):
+            return m.group(0)
+        return f"{d[:3]}.***.***-{d[-2:]}" if len(d) == 11 else f"{d[:2]}.***.***/****-{d[-2:]}"
+    return _DOC.sub(troca, texto or "")
+
+
+def telefone_confere(whatsapp: str, *cadastrados: str | None) -> bool:
+    """Compara os ultimos 8 digitos (ignora +55, DDD com 0 e o 9 extra)."""
+    w = so_digitos(whatsapp)[-8:]
+    return len(w) == 8 and any(len(so_digitos(t)) >= 8 and so_digitos(t)[-8:] == w for t in cadastrados if t)
+
+
+def _get(caminho: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    resp = httpx.get(
+        URLS[_ambiente()] + caminho,
+        params=params,
+        headers={"access_token": _chave(), "User-Agent": "agente-maria-brasileira"},
+        timeout=TEMPO_S,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def buscar_cobrancas(documento: str, whatsapp: str) -> dict[str, Any]:
+    """Cobrancas em aberto (a vencer e vencidas) do cliente, se o telefone conferir.
+
+    Retorna {"resultado": "ok", "cobrancas": [...]} | {"resultado": "nao_confere"} |
+    {"resultado": "falha"}."""
+    doc = so_digitos(documento)
+    if not documento_valido(doc):
+        return {"resultado": "nao_confere"}
+    try:
+        clientes = [c for c in _get("/customers", {"cpfCnpj": doc, "limit": 10}).get("data", [])
+                    if not c.get("deleted")]
+        donos = [c for c in clientes if telefone_confere(whatsapp, c.get("mobilePhone"), c.get("phone"))]
+        if not donos:
+            log.info("asaas: documento sem cadastro ou telefone nao confere (clientes=%d)", len(clientes))
+            return {"resultado": "nao_confere"}
+        cobrancas: list[dict[str, Any]] = []
+        for dono in donos:
+            for status in EM_ABERTO:
+                dados = _get("/payments", {"customer": dono["id"], "status": status, "limit": 20})
+                cobrancas += [p for p in dados.get("data", []) if not p.get("deleted")]
+    except Exception:
+        log.exception("asaas: falha ao buscar cobrancas")
+        return {"resultado": "falha"}
+    cobrancas.sort(key=lambda p: p.get("dueDate") or "")
+    return {"resultado": "ok", "cobrancas": [
+        {
+            "id": p.get("id"),
+            "valor": p.get("value"),
+            "vencimento": p.get("dueDate") or "",
+            "descricao": (p.get("description") or "")[:80],
+            "vencida": p.get("status") == "OVERDUE",
+            "forma": p.get("billingType") or "",
+            "link_boleto": p.get("bankSlipUrl") or "",
+            "link_fatura": p.get("invoiceUrl") or "",
+        }
+        for p in cobrancas[:MAX_COBRANCAS]
+    ]}
+
+
+def linha_digitavel(cobranca_id: str) -> str:
+    return _get(f"/payments/{cobranca_id}/identificationField").get("identificationField") or ""
+
+
+def pix_copia_e_cola(cobranca_id: str) -> str:
+    return _get(f"/payments/{cobranca_id}/pixQrCode").get("payload") or ""

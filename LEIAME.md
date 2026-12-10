@@ -63,6 +63,19 @@ vira coordenada (BrasilAPI) e é testado contra os polígonos do mapa da rede em
 confere. Para mudar sem mexer no código: variáveis `AGENTE_AREAS_NOSSAS` e
 `AGENTE_AREAS_CONFERIR` (nomes separados por "|").
 
+## Reenvio de boleto e Pix (Asaas)
+
+`asaas.py` lê cobranças no Asaas (só GET) para o agente reenviar a segunda via.
+O cliente manda o CPF ou CNPJ do cadastro; o agente só mostra cobranças se o
+telefone do WhatsApp bater com o celular ou telefone do cliente no Asaas. Se não
+bater, ou o Asaas falhar, vai para `financeiro` sem dizer se o CPF é cliente.
+O link do boleto, a linha digitável e o Pix copia e cola vêm direto do Asaas e vão
+em mensagens separadas (o modelo nunca escreve o código). CPF fica mascarado no histórico.
+
+Variáveis: `ASAAS_API_KEY` (chave só de leitura de Cobranças e Clientes) e
+`ASAAS_AMBIENTE` (`sandbox`, padrão, ou `producao`). Sem chave, ou com chave de
+outro ambiente, fica desligado e boleto vai para o financeiro como antes.
+
 ## Registro das conversas (Postgres)
 
 Com `DATABASE_URL` configurada (Railway: botão "+ New" > Database > PostgreSQL, depois

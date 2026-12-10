@@ -25,6 +25,7 @@ import uuid
 
 import anthropic
 
+import asaas
 import registro
 from area import achar_cep, verificar_cep
 
@@ -73,7 +74,7 @@ ARQUIVO_CONTEXTO = Path(os.environ.get("AGENTE_CONTEXTO", PASTA / "contexto.md")
 ESQUEMA_DECISAO: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["mensagens", "destino", "resumo_para_equipe", "pedido", "consulta_mapa"],
+    "required": ["mensagens", "destino", "resumo_para_equipe", "pedido", "consulta_mapa", "consulta_cobranca"],
     "properties": {
         "mensagens": {
             "type": "array",
@@ -100,6 +101,20 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "tipo": {"type": "string", "enum": ["", "rota_onibus", "transito"]},
                 "origem": {"type": "string"},
                 "destino": {"type": "string"},
+            },
+        },
+        "consulta_cobranca": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["acao", "cpf_cnpj", "numero", "forma"],
+            "description": "Reenvio de boleto ou Pix de cobrança JÁ EMITIDA. acao vazia = não precisa. "
+                           "buscar: o cliente mandou o CPF/CNPJ do cadastro (cpf_cnpj = só o que ele escreveu). "
+                           "enviar: a lista de cobranças já foi conferida, o cliente escolheu qual (numero da lista) e como (forma).",
+            "properties": {
+                "acao": {"type": "string", "enum": ["", "buscar", "enviar"]},
+                "cpf_cnpj": {"type": "string"},
+                "numero": {"type": "integer", "description": "Número da cobrança na lista (1, 2, 3...); 0 se não for enviar."},
+                "forma": {"type": "string", "enum": ["", "boleto", "pix"]},
             },
         },
         "pedido": {
@@ -175,7 +190,7 @@ Exemplo RUIM (nunca faça assim): "Oi, boa tarde! Perfeito! Entendi sua solicita
 Regras:
 - Use somente as informações do DOCUMENTO DE CONTEXTO abaixo. Se a resposta não estiver lá, não invente: transfira com destino "humano".
 - Fale das profissionais como "profissionais" ou "equipe". Nunca use "faxineira", "funcionária" ou "parceira". Não cite NR35.
-- Nunca peça nem aceite dados bancários, senhas, número de cartão ou documentos pessoais.
+- Nunca peça nem aceite dados bancários, senhas, número de cartão ou documentos pessoais. Única exceção: o CPF ou CNPJ do cadastro, só para reenviar boleto ou Pix de cobrança já emitida (veja abaixo).
 - Não prometa preço, prazo, data ou profissional específica que não estejam no documento.
 - Para orçamento, colete os dados da seção "Como qualificar um pedido", aos poucos.
 - Para vidros, fachadas, pisos e pós-obra, peça 2 ou 3 fotos (uma do todo, outras de perto).
@@ -190,6 +205,15 @@ Regras:
 - NUNCA invente CEP, rua, número ou bairro. Só cite um CEP que o cliente escreveu nesta conversa. Se o CEP em "Área conferida pelo CEP" não for o último CEP que o cliente mandou, ignore esse bloco. Se o cliente disse que vai mandar o CEP e ainda não mandou, só espere ("Pode mandar!"), sem comentar CEP nenhum. Se a consulta não trouxe a rua ou o bairro, diga com naturalidade que não conseguiu puxar o endereço por ele e peça o que faltou.
 - Endereço completo: quando o cliente manda o CEP, a rua, o bairro e a cidade vêm em "Área conferida pelo CEP". Peça só o número e o complemento (apto, bloco, sala), sem pedir de novo o que o CEP já traz. Ao confirmar o atendimento ou fechar o pedido, escreva o endereço completo numa linha para o cliente conferir. Ex.: "Só pra conferir: Rua Pernambuco, 1000, apto 302, Savassi, Belo Horizonte, CEP 30130-150. Tá certinho?" Guarde o mesmo endereço em pedido.endereco e no resumo_para_equipe. Se o CEP não trouxer a rua (CEP geral da cidade), peça a rua também.
 - Sem CEP, use o bairro e a cidade com a seção "Área atendida" do documento. Nunca decida "fora_area" só por achismo.
+
+Reenvio de boleto ou Pix (cobrança JÁ EMITIDA; o cliente pede "manda o boleto de novo", "perdi o Pix", "a segunda via"):
+- Só funciona quando o estado diz "Reenvio de cobrança LIGADO". Desligado: destino "financeiro", como qualquer assunto de cobrança.
+- 1) Peça o CPF ou CNPJ do cadastro, numa frase curta. 2) Quando o cliente mandar, use consulta_cobranca.acao "buscar" com o que ele escreveu; o sistema confere e mostra o resultado em "Cobranças do cliente". Não diga "vou verificar": a consulta acontece antes de você responder.
+- Resultado "ok": se houver uma cobrança só e o cliente já disse boleto ou Pix, use acao "enviar" na mesma resposta. Se não disse, pergunte "Prefere boleto ou Pix?". Se houver mais de uma, mostre vencimento e valor de cada numa frase curta e pergunte qual.
+- acao "enviar" (numero da lista + forma): escreva só UMA mensagem curta de introdução, ex.: "Segue o Pix da de 15/12, R$ 245,00:". NUNCA escreva link, linha digitável ou código Pix: o sistema manda o código logo depois da sua mensagem, numa mensagem sozinha. Cobrança vencida: avise numa frase curta que o valor pode vir com multa e juros.
+- Resultado "nao_confere" ou "falha": não diga se o CPF é ou não cliente. Diga que já deixou anotado pro financeiro mandar aqui e use destino "financeiro".
+- Resultado "nenhuma": diga que não achou cobrança em aberto e pergunte se pode ajudar em outra coisa (sem transferir, a não ser que ele insista: "financeiro").
+- Isto é diferente da chave Pix fixa do documento, que é para quem acabou de fechar um serviço sem cobrança emitida.
 
 Quando transferir (destino diferente de "continuar"):
 - Reclamação, cliente irritado, dano, atraso ou profissional que não foi: "reclamacao", na hora. Reconheça em uma frase, sem se desculpar repetidamente, e não tente resolver sozinho.
@@ -274,7 +298,8 @@ def _conteudo_do_cliente(message: dict[str, Any]) -> tuple[list[dict[str, Any]],
 
 
 def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
-                      paralelas: list[str] | None = None, tempo: str = "", mapa: str = "") -> list[dict[str, Any]]:
+                      paralelas: list[str] | None = None, tempo: str = "", mapa: str = "",
+                      cobranca: str = "") -> list[dict[str, Any]]:
     """Historico em texto + mensagem atual (com imagem, se houver).
 
     paralelas: mensagens que o cliente mandou logo antes desta e que ainda estao sendo
@@ -324,6 +349,15 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
         estado += ("\nResultado do Google Maps (já consultado; agora responda usando isso, sem pedir nova consulta): " + mapa)
     if tempo:
         estado += ("\nPrevisão do tempo (Open-Meteo) para " + tempo)
+    if asaas.ligado():
+        estado += "\nReenvio de cobrança LIGADO."
+        lista = _cobrancas_validas(ctx)
+        if cobranca:
+            estado += "\nCobranças do cliente (já consultado agora; responda com isso): " + cobranca
+        elif lista is not None:
+            estado += "\nCobranças do cliente (já conferidas antes nesta conversa): " + _descrever_cobrancas(lista)
+    else:
+        estado += "\nReenvio de cobrança DESLIGADO: boleto ou Pix de cobrança já emitida vai para destino \"financeiro\"."
     if ctx.get("area"):
         estado += "\nÁrea conferida pelo CEP: " + json.dumps(ctx["area"], ensure_ascii=False, sort_keys=True)
     atual = [*blocos_atuais, {"type": "text", "text": estado}]
@@ -356,10 +390,34 @@ def _chave_pix_sozinha(textos: list[str]) -> list[str]:
     return saida
 
 
+MINUTOS_COBRANCA = 30  # lista conferida vale por este tempo na conversa
+MAX_TENTATIVAS_DOC = 2
+MENSAGEM_COBRANCA_FALHA = "Não consegui puxar o código agora 😕 Já deixei anotado pro nosso financeiro te mandar aqui."
+
+
+def _cobrancas_validas(ctx: dict[str, Any]) -> list[dict[str, Any]] | None:
+    cob = ctx.get("cobranca") or {}
+    if cob.get("lista") is None or time.time() - cob.get("em", 0) > MINUTOS_COBRANCA * 60:
+        return None
+    return cob["lista"]
+
+
+def _descrever_cobrancas(lista: list[dict[str, Any]]) -> str:
+    if not lista:
+        return "resultado nenhuma (o cliente não tem cobrança em aberto)."
+    partes = []
+    for i, c in enumerate(lista, 1):
+        venc = "/".join(reversed((c.get("vencimento") or "").split("-")))
+        valor = f"R$ {float(c.get('valor') or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        partes.append(f"{i}) vencimento {venc}, {valor}{', VENCIDA' if c.get('vencida') else ''}"
+                      + (f", \"{c['descricao']}\"" if c.get("descricao") else ""))
+    return "resultado ok: " + "; ".join(partes)
+
+
 class AgenteAspa:
     def __init__(self, cliente: Any | None = None, documento: str | None = None,
                  verificar_area: Any | None = None, clima: Any | None = None, mapas: Any | None = None,
-                 transcrever: Any | None = None):
+                 transcrever: Any | None = None, cobrancas: Any | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
         self.verificar_area = verificar_area or verificar_cep
         if clima is None and os.environ.get("AGENTE_CLIMA", "1") == "1":
@@ -371,6 +429,7 @@ class AgenteAspa:
         if mapas is None:
             from mapas import consultar as mapas
         self.mapas = mapas
+        self.cobrancas = cobrancas or asaas
         self.documento = documento if documento is not None else carregar_documento_contexto()
 
     def _decidir(self, mensagens: list[dict[str, Any]]) -> dict[str, Any]:
@@ -397,6 +456,46 @@ class AgenteAspa:
             raise RuntimeError("modelo recusou a resposta")
         texto = "".join(b.text for b in resposta.content if getattr(b, "type", "") == "text")
         return json.loads(texto)
+
+    def _buscar_cobrancas(self, ctx: dict[str, Any], phone: str, documento: str) -> str:
+        """Consulta o Asaas e guarda a lista (com ids e links) no context. Devolve o texto para o modelo."""
+        cob = ctx.setdefault("cobranca", {})
+        doc = asaas.so_digitos(documento)
+        tentados = cob.setdefault("documentos", [])
+        if doc[-4:] not in tentados:
+            tentados.append(doc[-4:])
+        if len(tentados) > MAX_TENTATIVAS_DOC:
+            return "resultado nao_confere (tentativas demais nesta conversa)."
+        r = self.cobrancas.buscar_cobrancas(doc, phone)
+        if r.get("resultado") != "ok":
+            cob.pop("lista", None)
+            return f"resultado {r.get('resultado', 'falha')}."
+        cob["lista"] = r["cobrancas"]
+        cob["em"] = time.time()
+        return _descrever_cobrancas(cob["lista"])
+
+    def _codigos_cobranca(self, ctx: dict[str, Any], pedido: dict[str, Any]) -> list[str] | None:
+        """Mensagens com o link e o codigo, direto do Asaas (o modelo nunca escreve codigo). None = falhou."""
+        lista = _cobrancas_validas(ctx) or []
+        n = int(pedido.get("numero") or 0)
+        if not (1 <= n <= len(lista)) or pedido.get("forma") not in ("boleto", "pix"):
+            return None
+        c = lista[n - 1]
+        try:
+            if pedido["forma"] == "pix":
+                codigo = self.cobrancas.pix_copia_e_cola(c["id"])
+                return [codigo] if codigo else None
+            if c.get("forma") in ("BOLETO", "UNDEFINED"):
+                linha = self.cobrancas.linha_digitavel(c["id"])
+                link = c.get("link_boleto") or c.get("link_fatura")
+                if not linha:
+                    return None
+                return ([f"Boleto: {link}"] if link else []) + [linha]
+            if c.get("link_fatura"):
+                return [f"Pra pagar: {c['link_fatura']}"]
+        except Exception:
+            log.exception("asaas: falha ao buscar o codigo")
+        return None
 
     def processar(self, corpo: dict[str, Any]) -> dict[str, Any]:
         saida = self._processar(corpo)
@@ -436,6 +535,7 @@ class AgenteAspa:
             blocos = [{"type": "text", "text": "[O cliente mandou um ÁUDIO. Transcrição automática, pode ter "
                        "pequenos erros; responda normalmente, sem comentar que era áudio:] " + transcrito}]
             texto_hist = f"[áudio] {transcrito}"
+        texto_hist = asaas.mascarar_documentos(texto_hist)
         ctx["_ultimo_cliente"] = texto_hist
         cep = achar_cep(message.get("text") or "")
         area_velha = (ctx.get("area") or {}).get("v") != AREA_VERSAO
@@ -465,6 +565,11 @@ class AgenteAspa:
             if consulta.get("tipo") and self.mapas:
                 resultado = self.mapas(consulta, cidade) or "Google Maps indisponível agora: responda sem ele."
                 decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo, resultado))
+            pedido_cob = decisao.get("consulta_cobranca") or {}
+            if pedido_cob.get("acao") == "buscar" and asaas.ligado():
+                resultado_cob = self._buscar_cobrancas(ctx, phone, pedido_cob.get("cpf_cnpj") or "")
+                decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo,
+                                                          cobranca=resultado_cob))
         except Exception:  # qualquer falha: ninguem fica sem resposta
             log.exception("falha ao decidir; transferindo para humano")
             ctx["historico"].append({"de": "cliente", "texto": texto_hist})
@@ -477,6 +582,16 @@ class AgenteAspa:
         if not textos:
             textos = [MENSAGEM_FALHA]
             decisao["destino"] = "humano"
+        pedido_cob = decisao.get("consulta_cobranca") or {}
+        if pedido_cob.get("acao") == "enviar" and asaas.ligado():
+            codigos = self._codigos_cobranca(ctx, pedido_cob)
+            if codigos:
+                textos = textos[:1] + codigos  # o codigo vai sozinho, numa mensagem so dele
+            else:
+                textos = [MENSAGEM_COBRANCA_FALHA]
+                decisao["destino"] = "financeiro"
+                decisao["resumo_para_equipe"] = (decisao.get("resumo_para_equipe") or "") + (
+                    " Cliente pediu reenvio de boleto/Pix e o agente não conseguiu puxar o código no Asaas.").strip()
 
         ctx["historico"].append({"de": "cliente", "texto": texto_hist})
         for t in textos:
