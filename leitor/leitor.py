@@ -87,7 +87,23 @@ class _Pagina(BaseHTTPRequestHandler):
                 ok = hmac.compare_digest(base64.b64decode(auth[6:]).decode().partition(":")[2], senha)
             except Exception:
                 ok = False
-        if self.path.split("?")[0] in ("/saude", "/"):
+        if self.path.split("?")[0] == "/resumo":
+            # sem senha: so nomes de telas, caminhos da API e nomes de campos (nenhum valor, nenhum dado pessoal)
+            import html as _html
+            linhas = [f"estado: {_ULTIMO.get('estado')}  erro: {_ULTIMO.get('erro') or '-'}", "", "EVENTOS"]
+            linhas += [f"- {e}" for e in _ULTIMO.get("eventos") or []]
+            linhas += ["", "BLOQUEADAS"] + [f"- {b.get('tela')} {b.get('metodo')} {b.get('caminho', '')[:80]}"
+                                            for b in _ULTIMO.get("bloqueadas") or []]
+            linhas += ["", "RESPOSTAS DA API (campos)"]
+            for r in _ULTIMO.get("respostas") or []:
+                if "i18n" in r.get("caminho", ""):
+                    continue
+                linhas.append(f"\n[{r.get('tela')}] {r.get('metodo')} {r.get('caminho')} -> {r.get('status')}")
+                linhas.append(json.dumps(r.get("forma"), ensure_ascii=False, default=str))
+            corpo = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                     "<pre style='white-space:pre-wrap;font-size:12px'>" + _html.escape("\n".join(linhas)) + "</pre>").encode()
+            self._enviar(200, corpo, "text/html; charset=utf-8")
+        elif self.path.split("?")[0] in ("/saude", "/"):
             # sem senha: so o estado, o erro e contagens (nenhum formato, nenhum dado)
             resumo = {"estado": _ULTIMO.get("estado"), "erro": _ULTIMO.get("erro"), "segundos": _ULTIMO.get("segundos"),
                       "eventos": len(_ULTIMO.get("eventos") or []), "respostas": len(_ULTIMO.get("respostas") or []),
