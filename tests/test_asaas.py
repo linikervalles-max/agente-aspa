@@ -40,6 +40,9 @@ class Modelo:
                                content=[SimpleNamespace(type="text", text=json.dumps(self.decisoes.pop(0)))])
 
 
+FICHA_PIX = "Segue o Pix (o código copia e cola vem logo abaixo):\n\nValor: R$ 245,00\nNúmero: 4521\nLink: https://sandbox.asaas.com/i/1\nVencimento: 15/12/2026\nEmissor: MB Contagem Conservação e Cuidados Ltda"
+
+
 def dec(msgs, acao="", cpf="", numero=0, forma="", destino="continuar"):
     return {"mensagens": msgs, "destino": destino, "resumo_para_equipe": "", "pedido": PEDIDO,
             "consulta_mapa": {"tipo": "", "origem": "", "destino": ""},
@@ -49,7 +52,7 @@ def dec(msgs, acao="", cpf="", numero=0, forma="", destino="continuar"):
 class AsaasFalso:
     def __init__(self, resultado=None, pix=PIX, linha=LINHA):
         self.resultado = resultado or {"resultado": "ok", "cobrancas": [{
-            "id": "pay_1", "valor": 245.0, "vencimento": "2026-12-15", "descricao": "Diária 6h",
+            "id": "pay_1", "valor": 245.0, "numero": "4521", "vencimento": "2026-12-15", "descricao": "Diária 6h",
             "vencida": False, "forma": "BOLETO", "link_boleto": "https://sandbox.asaas.com/b/pdf/1",
             "link_fatura": "https://sandbox.asaas.com/i/1"}],
             "notas": [{"numero_nf": "123", "valor": 245.0, "emissao": "2026-12-05", "descricao": "Diária",
@@ -163,7 +166,7 @@ def test_reenvia_pix_sozinho_e_mascara_cpf():
     ag = agente([dec([], acao="buscar", cpf=CPF),
                  dec(["Segue o Pix da de 15/12, R$ 245,00:", "outra"], acao="enviar", numero=1, forma="pix")], falso)
     saida = ag.processar(corpo(f"{CPF} quero o pix"))
-    assert [m["text"] for m in saida["messages"]] == ["Segue o Pix da de 15/12, R$ 245,00:", PIX]
+    assert [m["text"] for m in saida["messages"]] == [FICHA_PIX, PIX]
     assert "variable" not in saida
     assert falso.buscas == [("52998224725", WHATS)]
     estado = ag.cliente.chamadas[1]["messages"][-1]["content"][-1]["text"]
@@ -176,7 +179,7 @@ def test_boleto_vai_com_link_e_linha_separada():
     ag = agente([dec([], acao="buscar", cpf=CPF),
                  dec(["Aqui está:"], acao="enviar", numero=1, forma="boleto")])
     textos = [m["text"] for m in ag.processar(corpo(CPF))["messages"]]
-    assert textos == ["Aqui está:", "Boleto: https://sandbox.asaas.com/b/pdf/1", LINHA]
+    assert textos == ["Segue o boleto (a linha digitável vem logo abaixo):\n\nValor: R$ 245,00\nNúmero: 4521\nLink: https://sandbox.asaas.com/b/pdf/1\nVencimento: 15/12/2026\nEmissor: MB Contagem Conservação e Cuidados Ltda", LINHA]
 
 
 def test_enviar_em_outra_mensagem_usa_lista_guardada():
@@ -185,7 +188,7 @@ def test_enviar_em_outra_mensagem_usa_lista_guardada():
     ctx = ag.processar(corpo(CPF))["context"]
     ag.cliente.decisoes.append(dec(["Segue:"], acao="enviar", numero=1, forma="pix"))
     saida = ag.processar(corpo("pix", ctx))
-    assert [m["text"] for m in saida["messages"]] == ["Segue:", PIX]
+    assert [m["text"] for m in saida["messages"]] == [FICHA_PIX, PIX]
 
 
 def test_falha_no_codigo_vai_para_financeiro():
@@ -236,7 +239,7 @@ def test_desligado_sem_chave(monkeypatch):
 def test_reenvia_nota_fiscal():
     ag = agente([dec([], acao="buscar", cpf=CPF), dec(["Segue a nota de 05/12:"], acao="enviar", numero=1, forma="nota")])
     saida = ag.processar(corpo(f"{CPF} me manda a nota"))
-    assert [m["text"] for m in saida["messages"]] == ["Segue a nota de 05/12:", "https://sandbox.asaas.com/nf/123.pdf"]
+    assert [m["text"] for m in saida["messages"]] == ["Segue a nota fiscal:\n\nValor: R$ 245,00\nNúmero: 123\nLink: https://sandbox.asaas.com/nf/123.pdf\nEmissão: 05/12/2026\nEmissor: MB Contagem Conservação e Cuidados Ltda"]
     estado = ag.cliente.chamadas[1]["messages"][-1]["content"][-1]["text"]
     assert "N1) nº 123, emitida 05/12/2026, R$ 245,00" in estado and "nf/123" not in estado
 
@@ -293,7 +296,7 @@ def test_cpf_em_mensagem_anterior_vale_mesmo_mascarado():
     assert "52998224725" not in json.dumps(ctx["historico"])
     saida = ag.processar(corpo("me manda o pix do boleto", ctx))
     assert falso.buscas == [("52998224725", WHATS)]
-    assert [m["text"] for m in saida["messages"]] == ["Segue:", PIX]
+    assert [m["text"] for m in saida["messages"]] == [FICHA_PIX, PIX]
 
 
 def test_telefone_vem_do_contact():

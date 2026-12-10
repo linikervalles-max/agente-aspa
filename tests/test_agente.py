@@ -42,9 +42,9 @@ def corpo(texto=None, tipo="text", context=None, attachment=None):
 
 
 def test_primeira_mensagem_cria_contexto_e_responde():
-    cli = ClienteFalso([decisao(["Olá! Aqui é da Maria Brasileira. Como posso ajudar?"])])
+    cli = ClienteFalso([decisao(["Olá! Aqui é da Maria Brasileira. Como posso te chamar?"])])
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Oi, quero orçamento"))
-    assert out["messages"] == [{"text": "Olá! Aqui é da Maria Brasileira. Como posso ajudar?"}]
+    assert out["messages"] == [{"text": "Olá! Aqui é da Maria Brasileira. Como posso te chamar?"}]
     assert "variable" not in out
     assert out["context"]["historico"][0] == {"de": "cliente", "texto": "Oi, quero orçamento"}
 
@@ -360,3 +360,26 @@ def test_dados_sensiveis_saem_mascarados():
     assert "529.***.***-25" in t and "j***@gmail.com" in t and "(31) ****-6655" in t
     from agente import mascarar_dados_sensiveis
     assert "(31) 99810-6001" in mascarar_dados_sensiveis("liga na Prado: (31) 99810-6001")
+
+
+def test_aviso_de_privacidade_so_na_primeira_resposta_do_contato(monkeypatch):
+    import agente
+    monkeypatch.setattr(agente, "AVISO_PRIVACIDADE", "AVISO-LGPD")
+    cli = ClienteFalso([decisao(["Oi! Como posso te chamar?"]), decisao(["Qual o bairro?"])])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("Oi"))
+    assert out1["messages"] == [{"text": "Oi! Como posso te chamar?\n\nAVISO-LGPD"}]
+    out2 = ag.processar(corpo("Carla", context=out1["context"]))
+    assert all("AVISO-LGPD" not in m["text"] for m in out2["messages"])
+    # conversa nova do mesmo contato não repete o aviso
+    novo = agente.iniciar_conversa_se_preciso({**out2["context"], "ultima_em": 1}, "5531", 10**10)
+    assert novo["privacidade_avisada"] is True
+
+
+def test_tira_oferta_de_ajuda():
+    from agente import _menos_robo
+    assert _menos_robo(["Oi, boa tarde! Aqui é da Maria Brasileira. Em que posso te ajudar?"], []) == [
+        "Oi, boa tarde! Aqui é da Maria Brasileira."]
+    assert _menos_robo(["Fica R$ 245. Posso te ajudar em mais alguma coisa?"], []) == ["Fica R$ 245."]
+    assert _menos_robo(["Como posso ajudar?"], []) == ["Como posso ajudar?"]  # sozinha, não some
+    assert _menos_robo(["Como posso te chamar?"], []) == ["Como posso te chamar?"]

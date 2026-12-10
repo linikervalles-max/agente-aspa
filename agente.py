@@ -46,6 +46,11 @@ HORAS_CONVERSA_NOVA = float(os.environ.get("AGENTE_HORAS_CONVERSA_NOVA", "12"))
 # Se o cliente volta a falar com o agente pouco depois de uma transferencia, e a mesma
 # conversa (o Aspa ainda nao levou para a fila): nao recomeca, nao cumprimenta de novo.
 HORAS_APOS_TRANSFERENCIA = float(os.environ.get("AGENTE_HORAS_APOS_TRANSFERENCIA", "4"))
+# Aviso de privacidade (LGPD): vai uma vez por contato, junto da primeira resposta, sem "como posso ajudar".
+AVISO_PRIVACIDADE = os.environ.get(
+    "AGENTE_AVISO_PRIVACIDADE",
+    "Ao seguir a conversa, você concorda com a nossa política de privacidade: "
+    "https://mariabrasileira.com.br/politica-de-privacidade")  # vazio desliga
 CONTEXTO_VERSAO = 1
 
 # Destinos de transferencia. Cada um precisa de um caminho na automacao do Aspa.
@@ -153,7 +158,7 @@ Você conversa com clientes em português do Brasil, em tempo real.
 Jeito de escrever (o mais importante: soar como uma atendente de verdade digitando rápido no celular):
 - Escreva como gente escreve no WhatsApp: frase curta, direta, às vezes sem ponto final, "pra", "tá", "vc" não (use "você"). Quase sempre UMA mensagem de 5 a 15 palavras. Passe de 20 palavras só se for preço ou endereço. Duas mensagens só se o cliente fez duas perguntas.
 - Comece pelo conteúdo. NÃO abra mensagem com interjeição: nada de "Perfeito!", "Entendi!", "Ótimo!", "Que bom!", "Certo!", "Claro!", "Com certeza!", "Combinado!", "Show!", "Prontinho!".
-- PROIBIDO (soa robô): "Fico feliz em ajudar", "Ótima pergunta", "Como posso ajudar?", "Estou à disposição", "Qualquer dúvida é só chamar", "Posso te ajudar com mais alguma coisa?", "Agradecemos o contato", "Entendo perfeitamente", "Sem problemas", "certinho", "Só pra confirmar", "Me conta", "Pode deixar que", "Vou verificar", "Anotado", repetir o que o cliente disse, resumir a conversa, explicar o porquê, pedir desculpas longas.
+- PROIBIDO (soa robô): "Fico feliz em ajudar", "Ótima pergunta", "Como posso ajudar?", "Em que posso te ajudar?", "No que posso ajudar?", "Ajudo em algo mais?", "Estou à disposição", "Qualquer dúvida é só chamar", "Posso te ajudar com mais alguma coisa?", "Agradecemos o contato", "Entendo perfeitamente", "Sem problemas", "certinho", "Só pra confirmar", "Me conta", "Pode deixar que", "Vou verificar", "Anotado", repetir o que o cliente disse, resumir a conversa, explicar o porquê, pedir desculpas longas.
 - Não confirme cada dado que o cliente manda ("Anotei o CEP X", "Ok, 60 m²"): só siga para o próximo passo.
 - Emoji: raro. No máximo um a cada 3 ou 4 mensagens, nunca em toda mensagem, nunca em reclamação.
 - Trate por "você". Nome do cliente só de vez em quando (cumprimento, agradecimento), nunca em toda mensagem.
@@ -290,6 +295,8 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
     if not (transferida_ha_tempo or parada):
         return ctx
     novo = _contexto_inicial(phone)
+    if ctx.get("privacidade_avisada"):
+        novo["privacidade_avisada"] = True
     if _nome_conhecido(ctx):
         novo["cliente_nome"] = _nome_conhecido(ctx)
     if ctx.get("historico"):
@@ -457,6 +464,12 @@ def texto_convite_avaliacao(unidade: str) -> str:
     return texto
 
 
+# "Como posso te ajudar?" e parecidos: Dé acha desagradável (10/12). Sai do texto, se sobrar outra coisa.
+_OFERTA_AJUDA = re.compile(
+    r"\s*(?:(?:em )?que|como|no que) (?:eu )?posso (?:te |lhe |a |o )?(?:ajudar|auxiliar|facilitar[^?]*)(?: hoje| você)?\s*\?\s*"
+    r"|\s*(?:posso|quer que eu) (?:te |lhe )?ajud(?:ar|e) (?:em|com) (?:mais )?(?:alguma coisa|algo)(?: mais)?\s*\?\s*"
+    r"|\s*(?:ajudo|precisa de) (?:em )?(?:algo|alguma coisa) mais\s*\?\s*",
+    re.IGNORECASE)
 _ABERTURA_ROBO = re.compile(
     r"^(perfeito|entendi|ótimo|otimo|que bom|certo|claro|com certeza|combinado|show|prontinho|beleza|maravilha)"
     r"(,\s*[\wÀ-ú]+)?\s*[!.,]+\s+", re.IGNORECASE)
@@ -468,6 +481,9 @@ def _menos_robo(textos: list[str], historico: list[dict[str, Any]]) -> list[str]
     emoji_recente = any(_EMOJI.search(h["texto"]) for h in historico[-4:] if h.get("de") == "agente")
     saida = []
     for i, t in enumerate(textos):
+        sem_ajuda = _OFERTA_AJUDA.sub("", t).strip()
+        if sem_ajuda and sem_ajuda != t.strip():
+            t = sem_ajuda
         sem = _ABERTURA_ROBO.sub("", t, count=1)
         if sem != t and len(sem.split()) >= 3:
             t = sem[0].upper() + sem[1:]
@@ -522,6 +538,24 @@ def _data_br(iso: str) -> str:
 
 def _reais(v: Any) -> str:
     return f"R$ {float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+EMISSOR = os.environ.get("ASAAS_EMISSOR", "MB Contagem Conservação e Cuidados Ltda")
+
+
+def _ficha(titulo: str, valor: Any, numero: str | None, link: str | None, data: tuple[str, str | None]) -> str:
+    """Informacoes uma embaixo da outra, na ordem pedida por De (10/12): valor, numero, link, data, emissor."""
+    linhas = [titulo, ""]
+    if valor not in (None, ""):
+        linhas.append(f"Valor: {_reais(valor)}")
+    if numero:
+        linhas.append(f"Número: {numero}")
+    if link:
+        linhas.append(f"Link: {link}")
+    if data[1]:
+        linhas.append(f"{data[0]}: {_data_br(data[1])}")
+    linhas.append(f"Emissor: {EMISSOR}")
+    return "\n".join(linhas)
 
 
 def _descrever_cobrancas(lista: list[dict[str, Any]], notas: list[dict[str, Any]] | None = None) -> str:
@@ -610,29 +644,38 @@ class AgenteAspa:
         return _descrever_cobrancas(cob["lista"], cob["notas"])
 
     def _codigos_cobranca(self, ctx: dict[str, Any], pedido: dict[str, Any]) -> list[str] | None:
-        """Mensagens com o link e o codigo, direto do Asaas (o modelo nunca escreve codigo). None = falhou."""
+        """Ficha da cobranca (valor, numero, link, vencimento, emissor, uma linha embaixo da outra)
+        e o codigo sozinho na mensagem seguinte, direto do Asaas (o modelo nunca escreve codigo).
+        None = falhou."""
         lista = _cobrancas_validas(ctx)
         n = int(pedido.get("numero") or 0)
         if lista is not None and pedido.get("forma") == "nota":
             notas = (ctx.get("cobranca") or {}).get("notas") or []
-            link = notas[n - 1].get("link_pdf") if 1 <= n <= len(notas) else ""
-            return [link] if link else None
+            nota = notas[n - 1] if 1 <= n <= len(notas) else {}
+            if not nota.get("link_pdf"):
+                return None
+            return [_ficha("Segue a nota fiscal:", nota.get("valor"), nota.get("numero_nf"), nota["link_pdf"],
+                           ("Emissão", nota.get("emissao")))]
         lista = lista or []
         if not (1 <= n <= len(lista)) or pedido.get("forma") not in ("boleto", "pix"):
             return None
         c = lista[n - 1]
+        venc = ("Vencimento", c.get("vencimento"))
         try:
             if pedido["forma"] == "pix":
                 codigo = self.cobrancas.pix_copia_e_cola(c["id"])
-                return [codigo] if codigo else None
+                if not codigo:
+                    return None
+                return [_ficha("Segue o Pix (o código copia e cola vem logo abaixo):", c.get("valor"),
+                               c.get("numero"), c.get("link_fatura"), venc), codigo]
             if c.get("forma") in ("BOLETO", "UNDEFINED"):
                 linha = self.cobrancas.linha_digitavel(c["id"])
-                link = c.get("link_boleto") or c.get("link_fatura")
                 if not linha:
                     return None
-                return ([f"Boleto: {link}"] if link else []) + [linha]
+                return [_ficha("Segue o boleto (a linha digitável vem logo abaixo):", c.get("valor"),
+                               c.get("numero"), c.get("link_boleto") or c.get("link_fatura"), venc), linha]
             if c.get("link_fatura"):
-                return [f"Pra pagar: {c['link_fatura']}"]
+                return [_ficha("Segue a cobrança:", c.get("valor"), c.get("numero"), c["link_fatura"], venc)]
         except Exception:
             log.exception("asaas: falha ao buscar o codigo")
         return None
@@ -734,12 +777,16 @@ class AgenteAspa:
             ctx["_diag_asaas"] = {**(ctx.get("_diag_asaas") or {}), "enviar": pedido_cob.get("forma"),
                                   "enviou_codigo": bool(codigos)}
             if codigos:
-                textos = textos[:1] + codigos  # o codigo vai sozinho, numa mensagem so dele
+                textos = codigos  # ficha + codigo sozinho numa mensagem so dele (a ficha substitui a frase do modelo)
             else:
                 textos = [MENSAGEM_COBRANCA_FALHA]
                 decisao["destino"] = "financeiro"
                 decisao["resumo_para_equipe"] = (decisao.get("resumo_para_equipe") or "") + (
                     " Cliente pediu reenvio de boleto/Pix/nota fiscal e o agente não conseguiu puxar no Asaas.").strip()
+
+        if AVISO_PRIVACIDADE and not ctx.get("privacidade_avisada") and CONVITE_AVALIACAO not in textos[0]:
+            textos[0] = f"{textos[0]}\n\n{AVISO_PRIVACIDADE}"
+            ctx["privacidade_avisada"] = True
 
         anexos: dict[int, tuple[str, str]] = {}
         for i, t in enumerate(textos):

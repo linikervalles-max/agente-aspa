@@ -166,6 +166,7 @@ def buscar_cobrancas(documento: str, whatsapp: str) -> dict[str, Any]:
         {
             "id": p.get("id"),
             "valor": p.get("value"),
+            "numero": str(p.get("invoiceNumber") or ""),
             "vencimento": p.get("dueDate") or "",
             "descricao": (p.get("description") or "")[:80],
             "vencida": p.get("status") == "OVERDUE",
