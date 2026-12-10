@@ -445,3 +445,119 @@ def conversa(request: Request, conversa_id: str) -> HTMLResponse:
         f"<div class='{'a' if m['de'] == 'agente' else 'c'}'>{html.escape(m['texto'])}<br>"
         f"<small>{m['quando']:%d/%m %H:%M} UTC</small></div>" for m in msgs) or "<p>Sem mensagens.</p>"
     return _pagina("Conversa", "<p><a href='/conversas'>← voltar</a></p>" + corpo)
+
+
+_INICIO = time.time()
+
+
+def _hora_brt(ts: float | None = None) -> str:
+    return time.strftime("%d/%m %H:%M", time.gmtime((ts or time.time()) - 3 * 3600))
+
+
+def _itens_status() -> list[tuple[str, str, str, str]]:
+    """(peca, cor, situacao, o que fazer) para o painel /status. Cores: ok, atencao, erro, desligado."""
+    import transcricao
+    from agente import ESFORCO, MODELO
+    itens: list[tuple[str, str, str, str]] = []
+
+    commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")[:7]
+    msg = os.environ.get("RAILWAY_GIT_COMMIT_MESSAGE", "").splitlines()[0][:80] if os.environ.get("RAILWAY_GIT_COMMIT_MESSAGE") else ""
+    itens.append(("Versão no ar", "ok", f"commit {commit or '?'} {html.escape(msg)}<br><small>no ar desde {_hora_brt(_INICIO)}</small>",
+                  "Se uma mudança nova não aparece aqui, veja em Railway > Deployments se o último deploy falhou."))
+
+    if MODO != "ia":
+        itens.append(("Agente (IA)", "atencao", f"modo <b>{html.escape(MODO)}</b> (teste sem IA)", "No Railway, AGENTE_MODO = ia."))
+    elif not LIGADO:
+        itens.append(("Agente (IA)", "atencao", "DESLIGADO: tudo vai para a equipe", "Para religar: AGENTE_LIGADO = 1."))
+    elif not os.environ.get("ANTHROPIC_API_KEY"):
+        itens.append(("Agente (IA)", "erro", "sem ANTHROPIC_API_KEY", "Criar a variável ANTHROPIC_API_KEY no Railway."))
+    else:
+        itens.append(("Agente (IA)", "ok", f"ligado, modelo {html.escape(MODELO)} ({html.escape(ESFORCO)})", ""))
+
+    chamadas = list(_ULTIMAS)
+    if not TOKEN:
+        itens.append(("Aspa", "erro", "AGENTE_TOKEN não configurado", "Criar AGENTE_TOKEN no Railway (o mesmo do passo Agente de IA no Aspa)."))
+    elif not chamadas:
+        itens.append(("Aspa", "atencao", "nenhuma mensagem recebida desde que o agente subiu", "Normal logo após um deploy. Mande uma mensagem de teste."))
+    else:
+        erros = [c for c in chamadas if c.get("status") != 200]
+        falhas = [c for c in chamadas if c.get("variable_devolvida") == "humano" and c.get("mensagens_devolvidas") == 1 and (c.get("segundos_para_responder") or 0) >= 20]
+        desistiu = [c for c in chamadas if c.get("aspa_desistiu_antes_da_resposta")]
+        tempos = [c["segundos_para_responder"] for c in chamadas if c.get("segundos_para_responder") is not None]
+        media = sum(tempos) / len(tempos) if tempos else 0
+        ultima = chamadas[-1].get("quando_utc", "")
+        cor = "erro" if erros or desistiu else ("atencao" if falhas or media > 15 else "ok")
+        itens.append(("Aspa", cor, f"{len(chamadas)} mensagens recentes, última {html.escape(ultima)} UTC; resposta média {media:.1f} s"
+                      + (f"; <b>{len(erros)} recusadas</b>" if erros else "") + (f"; <b>Aspa desistiu de esperar {len(desistiu)}x</b>" if desistiu else ""),
+                      "Recusadas: conferir o token no Aspa. Aspa desistiu: resposta lenta, ver tempos no /diagnostico." if cor != "ok" else ""))
+
+    banco_url = os.environ.get("DATABASE_URL", "")
+    if not banco_url.strip() or "${{" in banco_url:
+        itens.append(("Banco (Postgres)", "erro", "DATABASE_URL ausente, vazia ou referência não resolvida",
+                      "No Railway, DATABASE_URL = ${{Postgres.DATABASE_URL}} e conferir se o Postgres tem a variável preenchida."))
+    else:
+        try:
+            h = registro.resumo_historicos()
+            itens.append(("Banco (Postgres)", "ok", "conectado", ""))
+            total = h.get("total")
+            itens.append(("Históricos do Aspa", "ok" if total else "atencao",
+                          f"{total or 0} recebidos; último {html.escape(str(h.get('ultimo_recebido') or '-'))[:16]}",
+                          "" if total else "Configurar no Aspa o webhook de conclusão para /aspa/historico."))
+        except Exception as e:  # noqa: BLE001
+            itens.append(("Banco (Postgres)", "erro", f"falha ao conectar ({type(e).__name__})", "Ver se o serviço Postgres está ativo no Railway."))
+
+    a = asaas.diagnostico()
+    if not a.get("chave_configurada"):
+        itens.append(("Asaas (boleto/Pix/NF)", "desligado", "sem chave: pedidos vão para o financeiro", "Opcional. Ver passo 1 do passo a passo de produção."))
+    elif not a.get("chave_e_do_ambiente"):
+        itens.append(("Asaas (boleto/Pix/NF)", "erro", f"a chave não é do ambiente {html.escape(a.get('ambiente', ''))}",
+                      "Chave de produção começa com $aact_prod_ e pede ASAAS_AMBIENTE = producao."))
+    elif a.get("erro_ao_acessar"):
+        itens.append(("Asaas (boleto/Pix/NF)", "erro", "a chave foi recusada pelo Asaas", "Gerar nova chave com leitura de Cobranças, Clientes e Notas fiscais."))
+    else:
+        cor = "atencao" if a.get("ambiente") != "producao" else "ok"
+        itens.append(("Asaas (boleto/Pix/NF)", cor, f"funcionando no ambiente <b>{html.escape(a.get('ambiente', ''))}</b>",
+                      "Ainda é a conta de teste: trocar pela chave de produção." if cor != "ok" else ""))
+
+    t = transcricao.situacao().get("transcricao", "")
+    ult = transcricao.ULTIMO
+    cor = "desligado" if t.startswith("desligada") else ("ok" if "chave OK" in t else "erro")
+    extra = f"<br><small>último áudio: {html.escape(str(ult.get('resultado')))}</small>" if ult else ""
+    itens.append(("Áudio (transcrição)", cor, html.escape(t) + extra,
+                  "Recriar TRANSCRICAO_CHAVE (chave gsk_ da Groq), sem espaços." if cor == "erro" else ""))
+
+    itens.append(("Clima", "ok" if os.environ.get("AGENTE_CLIMA", "1") == "1" else "desligado",
+                  "ligado (Open-Meteo, sem chave)" if os.environ.get("AGENTE_CLIMA", "1") == "1" else "desligado", ""))
+    itens.append(("Google Maps", "ok" if os.environ.get("GOOGLE_MAPS_KEY") else "desligado",
+                  "ligado" if os.environ.get("GOOGLE_MAPS_KEY") else "desligado (por escolha)", ""))
+
+    leitor = os.environ.get("LEITOR_URL", "").rstrip("/")
+    if not leitor:
+        itens.append(("Leitor do Conexão", "desligado", "agente ainda não ligado ao leitor (falta LEITOR_URL)",
+                      "Quando o leitor estiver carregando os dados, criar LEITOR_URL e LEITOR_TOKEN no agente."))
+    else:
+        try:
+            import httpx
+            r = httpx.get(leitor + "/saude", timeout=6)
+            dados = r.json() if r.status_code == 200 else {}
+            resumo = ", ".join(f"{html.escape(str(k))}: {html.escape(str(v))[:60]}" for k, v in list(dados.items())[:10]) or f"HTTP {r.status_code}"
+            txt = json.dumps(dados, ensure_ascii=False).lower()
+            cor = "erro" if r.status_code != 200 or "falhou" in txt or "erro" in txt else "ok"
+            itens.append(("Leitor do Conexão", cor, resumo, "Ver a conversa do leitor do Conexão." if cor == "erro" else ""))
+        except Exception as e:  # noqa: BLE001
+            itens.append(("Leitor do Conexão", "erro", f"sem resposta ({type(e).__name__})", "Ver se o serviço do leitor está ativo no Railway."))
+    return itens
+
+
+@app.get("/status", response_class=HTMLResponse)
+def status(request: Request) -> HTMLResponse:
+    """Painel único do ambiente, com cores e o que fazer (senha do painel)."""
+    _checar_painel(request)
+    cores = {"ok": ("#1a7f37", "OK"), "atencao": ("#b58100", "Atenção"), "erro": ("#c62828", "Problema"), "desligado": ("#888", "Desligado")}
+    linhas = "".join(
+        f"<tr><td><b>{p}</b></td><td><span style='color:#fff;background:{cores[c][0]};border-radius:10px;padding:2px 8px;font-size:12px'>"
+        f"{cores[c][1]}</span></td><td>{s}</td><td><small>{f}</small></td></tr>" for p, c, s, f in _itens_status())
+    return _pagina("Status do agente", f"<p><small>Atualizado {_hora_brt()} (horário de Brasília). Recarregue a página para atualizar.</small></p>"
+                   f"<table><tr><th>Peça</th><th></th><th>Situação</th><th>O que fazer</th></tr>{linhas}</table>"
+                   "<p><small>Detalhes técnicos: <a href='/diagnostico'>/diagnostico</a> · <a href='/saude'>/saude</a> · "
+                   "<a href='/conversas'>conversas</a></small></p>")
