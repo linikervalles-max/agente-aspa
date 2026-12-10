@@ -522,7 +522,8 @@ class Banco:
 
     def ultima_ok(self, tipo: str) -> datetime | None:
         with self._con() as con:
-            r = con.execute("SELECT max(fim) FROM conexao_execucoes WHERE tipo = %s AND ok", (tipo,)).fetchone()
+            r = con.execute("SELECT max(fim) FROM conexao_execucoes WHERE tipo = %s AND ok AND (tipo <> 'cadastro' "
+                            "OR COALESCE((contagens->>'clientes')::int, 0) > 0)", (tipo,)).fetchone()
         return r[0] if r else None
 
     def situacao(self) -> dict:
