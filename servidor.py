@@ -245,7 +245,7 @@ def saude() -> dict[str, str]:
     banco = ("ausente" if "DATABASE_URL" not in os.environ else "existe mas está VAZIA" if not url.strip() else "referência não resolvida (${{...}} literal)" if "${{" in url
              else "configurado")
     return {"status": "ok", "modo": MODO, "ligado": str(LIGADO), "token_configurado": str(bool(TOKEN)),
-            "banco": banco, "variaveis_com_DATABASE": ", ".join(sorted(k for k in os.environ if "DATABASE" in k.upper()))}
+            "banco": banco, "painel": "/status", "variaveis_com_DATABASE": ", ".join(sorted(k for k in os.environ if "DATABASE" in k.upper()))}
 
 
 @app.get("/teste-cep/{cep}")
