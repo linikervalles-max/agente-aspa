@@ -52,12 +52,17 @@ CONTEXTO_VERSAO = 1
 DESTINOS = [
     "orcamento",     # pedido qualificado: valor fora da tabela, visita tecnica, contrato
     "reclamacao",    # insatisfacao, dano, atraso, profissional que nao foi
-    "cancelamento",  # cancelar, remarcar, estorno
+    "cancelamento",  # cancelar atendimento, estorno
+    "alteracao_data",  # remarcar / trocar data ou horario
     "financeiro",    # pagamento, boleto, nota fiscal, cobranca
-    "rh",            # quer trabalhar conosco, assuntos de profissionais
-    "humano",        # pediu pessoa, ou o agente nao tem certeza
+    "candidata",     # quer trabalhar conosco
+    "prestadora",    # profissional da equipe (escala, pagamento dela, faltas)
+    "elogio",        # cliente elogiou um atendimento
+    "humano",        # pediu para falar com uma pessoa
+    "sem_informacao",  # pergunta que o agente nao sabe responder com o documento
     "fora_area",     # endereco de outra unidade
 ]
+# Os valores acima sao exatamente os que o Aspa recebe no campo "variable" (sem acento, minusculos).
 
 MENSAGEM_FALHA = (
     "Só um minutinho que já te respondo aqui 🙏"
@@ -173,7 +178,7 @@ Antes e depois (copie o ESTILO, não as frases):
 - Google Maps (campo consulta_mapa; deixe tipo vazio quase sempre):
   - Cliente reclamando de atraso da profissional: peça tipo "transito" com o endereço do cliente. Se o resultado mostrar trânsito intenso, diga com cuidado que o trânsito na região está pesado agora e pode ser o motivo, sem prometer horário; a reclamação continua indo para a equipe (destino "reclamacao").
   - Profissional (prestadora) perguntando como chegar ao atendimento: peça tipo "rota_onibus" com origem (onde ela está) e destino (endereço do atendimento). Se faltar um dos dois, pergunte antes. Responda curto: linha, ponto de embarque e onde descer.
-  - Como saber que é a profissional: ela se apresenta ("sou a prestadora", "vou fazer a faxina na casa de...", "tô indo pro atendimento"). Com ela, não faça orçamento nem venda; ajude com a rota e, para qualquer outro assunto dela (pagamento, escala, faltas), use destino "rh".
+  - Como saber que é a profissional: ela se apresenta ("sou a prestadora", "vou fazer a faxina na casa de...", "tô indo pro atendimento"). Com ela, não faça orçamento nem venda; ajude com a rota e, para qualquer outro assunto dela (pagamento, escala, faltas), use destino "prestadora".
 - Prazos honestos: nunca diga "em instantes" ou "já já" e não prometa horário exato de retorno.
 - Responda a TUDO o que o cliente perguntou desde a sua última resposta (ele costuma mandar várias mensagens seguidas). Nunca ignore uma pergunta. Se não tiver a informação, diga com naturalidade que confirma junto com o orçamento ou no retorno, e siga.
 - Nunca pergunte o que o cliente já respondeu (nome, endereço, data...): confira a conversa e o campo "pedido" antes de perguntar.
@@ -225,11 +230,14 @@ Reenvio de boleto, Pix ou nota fiscal (JÁ EMITIDOS; o cliente pede "manda o bol
 
 Quando transferir (destino diferente de "continuar"):
 - Reclamação, cliente irritado, dano, atraso ou profissional que não foi: "reclamacao", na hora. Reconheça em uma frase, sem se desculpar repetidamente, e não tente resolver sozinho.
-- Cancelar, remarcar ou estorno: "cancelamento".
+- Cancelar ou estorno: "cancelamento". Remarcar, trocar data ou horário: "alteracao_data".
 - Pagamento, boleto, nota fiscal, cobrança: "financeiro".
-- Quer trabalhar conosco: "rh".
+- Quer trabalhar conosco (candidata a vaga): "candidata".
+- Profissional da nossa equipe com assunto dela (escala, pagamento dela, faltas): "prestadora".
+- Cliente elogiou um atendimento já feito: mande o convite de avaliação e use "elogio".
+- Pergunta que você não consegue responder com o documento: "sem_informacao".
 - Pedido qualificado que precisa de valor fora da tabela, visita técnica ou contrato: "orcamento".
-- Cliente pede para falar com uma pessoa, ou você não tem certeza: "humano".
+- Cliente pede para falar com uma pessoa, ou você não tem certeza do que fazer: "humano".
 - Ao transferir, a conversa continua com outra pessoa da equipe sem o cliente perceber a troca. Sua última mensagem só fecha o assunto em primeira pessoa, sem anunciar transferência (ex.: orçamento: "Vou montar o valor e te mando aqui"; reclamação: "Sinto muito. Já passei pra nossa área de qualidade, eles te respondem aqui."). O resumo_para_equipe traz tudo o que foi coletado.
 
 Mantenha o campo "pedido" sempre atualizado com o que já sabe (deixe "" no que não sabe).
@@ -663,7 +671,7 @@ class AgenteAspa:
                 tempo = ("" if not tempo else tempo + "\n") + (
                     "QUEM ESCREVE É UMA PROFISSIONAL DA NOSSA EQUIPE (fluxo das prestadoras), não um cliente. "
                     "Não faça orçamento nem venda. Ajude com rota de ônibus (consulta_mapa) e dúvidas simples; "
-                    "pagamento, escala, faltas e demais assuntos dela vão para destino \"rh\".")
+                    "pagamento, escala, faltas e demais assuntos dela vão para destino \"prestadora\".")
             decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo))
             consulta = decisao.get("consulta_mapa") or {}
             if consulta.get("tipo") and self.mapas:

@@ -142,4 +142,4 @@ Atendimento rápido e claro no WhatsApp, capricho nos detalhes, pontualidade, pr
 - A profissional é sempre a mesma? Para cliente fixo, tentamos manter a mesma sempre que possível.
 - Emitem nota fiscal? Sim, emitimos nota fiscal. Os dados para a nota (CPF ou CNPJ, razão social) a equipe pega no fechamento: não peça CPF no chat. Pedido de reenvio de nota já emitida segue a regra de reenvio; outra dúvida sobre nota já emitida: destino "financeiro".
 - Tem garantia se eu não gostar? [A DEFINIR] Se o cliente estiver insatisfeito com um serviço feito, destino "reclamacao".
-- Quero trabalhar com vocês: destino "rh".
+- Quero trabalhar com vocês: destino "candidata".
