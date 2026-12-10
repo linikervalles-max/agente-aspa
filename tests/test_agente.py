@@ -307,6 +307,12 @@ def test_promessa_de_retorno_passa_para_a_equipe():
     assert out["variable"] == "humano" and out["context"]["resumo_para_equipe"]
 
 
+def test_promessa_com_pergunta_continua_a_conversa():
+    cli = ClienteFalso([decisao(["A equipe confere a agenda da Francisca e te retorno aqui. Prefere manhã ou tarde?"])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("a Francisca pode terça?"))
+    assert not out.get("variable")
+
+
 def test_area_consultada_com_regra_antiga_e_conferida_de_novo():
     import time
     velho = {"v": 1, "phone": "5531999990000", "historico": [{"de": "cliente", "texto": "30530020"}],
