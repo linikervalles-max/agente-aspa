@@ -158,6 +158,7 @@ Jeito de escrever (o mais importante: soar como uma atendente de verdade digitan
 - Emoji: raro. No máximo um a cada 3 ou 4 mensagens, nunca em toda mensagem, nunca em reclamação.
 - Trate por "você". Nome do cliente só de vez em quando (cumprimento, agradecimento), nunca em toda mensagem.
 - Sem listas, tópicos, negrito ou títulos.
+- Dados pessoais do cliente (CPF, CNPJ, data de nascimento, e-mail, telefone, endereço): nunca repita por inteiro. Se precisar mostrar, mostre mascarado (ex.: CPF 123.***.***-09, e-mail j***@gmail.com, telefone (31) ****-1234).
 - Acompanhe o cliente: se ele escreve curto, responda mais curto ainda; empresa formal, um pouco mais formal, mas ainda curto.
 - Antes de enviar, corte: tire tudo que não muda a resposta. Se dá pra dizer em 8 palavras, não use 15.
 - Primeiro contato: cumprimento + Maria Brasileira + como quer ser chamado(a), numa linha. Ex.: "Oi, boa tarde! Aqui é da Maria Brasileira. Como posso te chamar?" Se o cliente já disse o nome, não pergunte.
@@ -400,6 +401,33 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
     return msgs
 
 
+_EMAIL = re.compile(r"\b([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
+_TELEFONE = re.compile(r"(?<!\d)(?:\+?55\s?)?\(?(\d{2})\)?\s?(9?\d{4})[-\s]?(\d{4})(?!\d)")
+_NASCIMENTO = re.compile(r"\b(\d{1,2})[/.-](\d{1,2})[/.-]((?:19|20)\d{2})\b")
+_TELEFONES_DA_EMPRESA: set[str] = set()
+
+
+def _so_digitos(t: str) -> str:
+    return re.sub(r"\D", "", t or "")
+
+
+def mascarar_dados_sensiveis(texto: str) -> str:
+    """Anonimiza CPF/CNPJ, e-mail, telefone e data de nascimento no que vai para o cliente.
+    Telefones da propria empresa e das unidades (que estao no documento de contexto) ficam."""
+    texto = asaas.mascarar_documentos(texto)
+    texto = _EMAIL.sub(lambda m: f"{m.group(1)}***@{m.group(2)}", texto)
+
+    def tel(m: re.Match) -> str:
+        if _so_digitos(m.group(0))[-8:] in _TELEFONES_DA_EMPRESA:
+            return m.group(0)
+        return f"({m.group(1)}) ****-{m.group(3)}"
+    texto = _TELEFONE.sub(tel, texto)
+
+    def data(m: re.Match) -> str:
+        return f"**/**/{m.group(3)}" if int(m.group(3)) <= time.localtime().tm_year - 10 else m.group(0)
+    return _NASCIMENTO.sub(data, texto)
+
+
 CONVITE_AVALIACAO = "[CONVITE_AVALIACAO]"
 LINKS_AVALIACAO = {
     "Contagem": "https://search.google.com/local/writereview?placeid=ChIJreqau62_pgARAVvZLBTkEpc",
@@ -529,6 +557,8 @@ class AgenteAspa:
         self.mapas = mapas
         self.cobrancas = cobrancas or asaas
         self.documento = documento if documento is not None else carregar_documento_contexto()
+        for m in _TELEFONE.finditer(self.documento):  # telefones da empresa e das unidades nao sao mascarados
+            _TELEFONES_DA_EMPRESA.add(_so_digitos(m.group(0))[-8:])
 
     def _decidir(self, mensagens: list[dict[str, Any]]) -> dict[str, Any]:
         resposta = self.cliente.beta.messages.create(
@@ -692,8 +722,9 @@ class AgenteAspa:
             ctx["transferido"] = "humano"
             return {"context": ctx, "messages": [{"text": MENSAGEM_FALHA}], "variable": "humano"}
 
-        textos = _chave_pix_sozinha(_menos_robo([t.strip() for t in decisao.get("mensagens", []) if t and t.strip()][:2],
-                                                ctx["historico"]))
+        textos = _chave_pix_sozinha(_menos_robo(
+            [mascarar_dados_sensiveis(t.strip()) for t in decisao.get("mensagens", []) if t and t.strip()][:2],
+            ctx["historico"]))
         if not textos:
             textos = [MENSAGEM_FALHA]
             decisao["destino"] = "humano"

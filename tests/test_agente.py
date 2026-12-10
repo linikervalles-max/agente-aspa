@@ -351,3 +351,12 @@ def test_convite_de_avaliacao_com_qr_code():
     msgs = out["messages"]
     assert msgs[0]["attachment"] == "https://agente.exemplo/arte/arte-avaliacao-contagem.png"
     assert "writereview?placeid=ChIJreqau62" in msgs[0]["text"] and "R$ 25 de desconto" in msgs[0]["text"]
+
+
+def test_dados_sensiveis_saem_mascarados():
+    cli = ClienteFalso([decisao(["Confirma: CPF 529.982.247-25, e-mail joao.silva@gmail.com, tel (31) 98877-6655?"])])
+    out = AgenteAspa(cliente=cli, documento="Unidade Prado: (31) 99810-6001").processar(corpo("pode confirmar meus dados?"))
+    t = out["messages"][0]["text"]
+    assert "529.***.***-25" in t and "j***@gmail.com" in t and "(31) ****-6655" in t
+    from agente import mascarar_dados_sensiveis
+    assert "(31) 99810-6001" in mascarar_dados_sensiveis("liga na Prado: (31) 99810-6001")
