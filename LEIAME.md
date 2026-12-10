@@ -77,3 +77,6 @@ Painel: `/conversas` no navegador, com a senha da variável `PAINEL_SENHA`.
 3. Hospedagem sempre ligada com HTTPS (ex.: Cloud Run, Railway, Render) e chave da API da Anthropic.
 4. Transcrição de áudio.
 5. Rodada de conversas simuladas com a equipe antes de ligar para clientes reais.
+
+## Áudio (transcrição)
+Desligado sem chave. No Railway: `TRANSCRICAO_CHAVE` (Groq `gsk_...` ou OpenAI `sk-...`) e, se for OpenAI, `TRANSCRICAO_PROVEDOR=openai`. Groq usa whisper-large-v3-turbo; OpenAI usa gpt-4o-mini-transcribe. Se a transcrição falhar, o agente pede para o cliente escrever.

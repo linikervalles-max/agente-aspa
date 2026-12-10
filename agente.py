@@ -358,12 +358,16 @@ def _chave_pix_sozinha(textos: list[str]) -> list[str]:
 
 class AgenteAspa:
     def __init__(self, cliente: Any | None = None, documento: str | None = None,
-                 verificar_area: Any | None = None, clima: Any | None = None, mapas: Any | None = None):
+                 verificar_area: Any | None = None, clima: Any | None = None, mapas: Any | None = None,
+                 transcrever: Any | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
         self.verificar_area = verificar_area or verificar_cep
         if clima is None and os.environ.get("AGENTE_CLIMA", "1") == "1":
             from clima import previsao as clima
         self.clima = clima
+        if transcrever is None:
+            from transcricao import transcrever
+        self.transcrever = transcrever
         if mapas is None:
             from mapas import consultar as mapas
         self.mapas = mapas
@@ -412,8 +416,15 @@ class AgenteAspa:
         ctx = iniciar_conversa_se_preciso(ler_contexto(corpo.get("context"), phone), phone, agora)
         ctx["ultima_em"] = agora
 
-        if (message.get("type") or "").lower() == "audio":
-            # Transcricao de audio fica para a proxima versao.
+        transcrito = ""
+        if (message.get("type") or "").lower() in ("audio", "ptt", "voice"):
+            anexo = message.get("attachment") or ""
+            if isinstance(anexo, dict):
+                anexo = anexo.get("url") or anexo.get("link") or ""
+            transcrito = self.transcrever(str(anexo)) if self.transcrever else ""
+            if transcrito:
+                message = {"type": "text", "text": transcrito}
+        if (message.get("type") or "").lower() in ("audio", "ptt", "voice"):
             ctx["historico"].append({"de": "cliente", "texto": "[áudio]"})
             ctx["_ultimo_cliente"] = "[áudio]"
             ctx["historico"].append({"de": "agente", "texto": MENSAGEM_AUDIO})
@@ -421,6 +432,10 @@ class AgenteAspa:
             return {"context": ctx, "messages": [{"text": MENSAGEM_AUDIO}]}
 
         blocos, texto_hist = _conteudo_do_cliente(message)
+        if transcrito:
+            blocos = [{"type": "text", "text": "[O cliente mandou um ÁUDIO. Transcrição automática, pode ter "
+                       "pequenos erros; responda normalmente, sem comentar que era áudio:] " + transcrito}]
+            texto_hist = f"[áudio] {transcrito}"
         ctx["_ultimo_cliente"] = texto_hist
         cep = achar_cep(message.get("text") or "")
         area_velha = (ctx.get("area") or {}).get("v") != AREA_VERSAO
