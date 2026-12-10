@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS mensagens (
 CREATE INDEX IF NOT EXISTS mensagens_conversa ON mensagens (conversa_id, id);
 CREATE INDEX IF NOT EXISTS conversas_phone ON conversas (phone);
 CREATE INDEX IF NOT EXISTS conversas_atualizado ON conversas (atualizado DESC);
+CREATE TABLE IF NOT EXISTS historicos (
+    id        BIGSERIAL PRIMARY KEY,
+    recebido  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    phone     TEXT NOT NULL DEFAULT '',
+    payload   JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS historicos_phone ON historicos (phone, recebido DESC);
 """
 
 _UPSERT = """
@@ -136,3 +143,19 @@ def mensagens_da_conversa(conversa_id: str) -> list[dict[str, Any]]:
     with _conectar() as con:
         cur = con.execute("SELECT quando, de, texto FROM mensagens WHERE conversa_id = %s ORDER BY id", (conversa_id,))
         return [{"quando": q, "de": d, "texto": t} for q, d, t in cur.fetchall()]
+
+
+def gravar_historico(phone: str, payload: Any) -> bool:
+    """Guarda o historico completo que o Aspa manda na conclusao do atendimento."""
+    if not ligado():
+        return False
+    import json as _json
+    try:
+        _garantir_tabela()
+        with _conectar() as con:
+            con.execute("INSERT INTO historicos (phone, payload) VALUES (%s, %s::jsonb)",
+                        (phone or "", _json.dumps(payload, ensure_ascii=False)))
+        return True
+    except Exception:
+        log.exception("falha ao gravar historico")
+        return False

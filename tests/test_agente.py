@@ -326,3 +326,16 @@ def test_tira_abertura_de_robo_e_excesso_de_emoji():
     cli = ClienteFalso([decisao(["Perfeito, Carla! Aí é a diária de 6h, R$ 245 😊", "Seria só uma vez? 🙏"])])
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("60 m²"))
     assert [m["text"] for m in out["messages"]] == ["Aí é a diária de 6h, R$ 245 😊", "Seria só uma vez?"]
+
+
+def test_webhook_de_historico_guarda_formato_sem_conteudo():
+    import servidor
+    from fastapi.testclient import TestClient
+    servidor.TOKEN = "t"
+    c = TestClient(servidor.app)
+    assert c.post("/aspa/historico", json={"x": 1}).status_code == 401
+    r = c.post("/aspa/historico", json={"contact": {"phone": "5531999990000"}, "messages": [{"text": "segredo"}]},
+               headers={"Authorization": "Bearer t"})
+    assert r.status_code == 200
+    diag = json.dumps(c.get("/diagnostico").json(), ensure_ascii=False)
+    assert "segredo" not in diag and "lista com 1 itens" in diag

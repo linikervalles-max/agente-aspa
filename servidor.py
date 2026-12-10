@@ -252,10 +252,55 @@ def teste_cep(cep: str) -> dict:
     return {**r, "segundos": round(time.monotonic() - inicio, 1)}
 
 
+# ---------------------------------------------------------------- historico na conclusao
+# O Aspa manda o historico completo quando o atendimento e concluido. Guardamos o payload cru
+# no Postgres (tabela historicos) e, sem dados pessoais, o formato dele no /diagnostico.
+_HISTORICOS: deque[dict] = deque(maxlen=5)
+_ULTIMO_HISTORICO: dict = {}
+
+
+def _formato(valor: object, nivel: int = 0) -> object:
+    """Estrutura do JSON sem o conteudo: chaves, tipos e tamanhos."""
+    if nivel > 6:
+        return "..."
+    if isinstance(valor, dict):
+        return {k: _formato(v, nivel + 1) for k, v in list(valor.items())[:40]}
+    if isinstance(valor, list):
+        return [f"lista com {len(valor)} itens", _formato(valor[0], nivel + 1)] if valor else "lista vazia"
+    if isinstance(valor, str):
+        return f"texto({len(valor)})"
+    return type(valor).__name__
+
+
+@app.post("/aspa/historico")
+async def aspa_historico(request: Request) -> dict:
+    try:
+        corpo = await request.json()
+    except Exception:
+        corpo = None
+    if not TOKEN or not hmac.compare_digest(_token_recebido(request), TOKEN):
+        _HISTORICOS.append({"quando_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "status": 401})
+        raise HTTPException(status_code=401, detail="token invalido")
+    phone = _telefone_do_corpo(corpo)[0] if isinstance(corpo, dict) else ""
+    gravado = registro.gravar_historico(phone, corpo)
+    _ULTIMO_HISTORICO.clear()
+    _ULTIMO_HISTORICO.update({"recebido_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "payload": corpo})
+    _HISTORICOS.append({"quando_utc": _ULTIMO_HISTORICO["recebido_utc"], "status": 200,
+                        "gravado_no_banco": gravado, "formato": _formato(corpo)})
+    return {"ok": True}
+
+
+@app.get("/historico-exemplo")
+def historico_exemplo(request: Request) -> dict:
+    """Ultimo historico recebido, completo (com senha do painel)."""
+    _checar_painel(request)
+    return _ULTIMO_HISTORICO or {"aviso": "nenhum historico recebido desde o ultimo deploy"}
+
+
 @app.get("/diagnostico")
 def diagnostico() -> dict:
     return {"modo": MODO, "token_configurado": bool(TOKEN), "asaas": asaas.diagnostico(),
-            "ultimas_chamadas": list(_ULTIMAS)}
+            "historicos_recebidos": list(_HISTORICOS), "ultimas_chamadas": list(_ULTIMAS)}
 
 
 @app.get("/teste-asaas")
