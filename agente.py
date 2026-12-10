@@ -43,9 +43,10 @@ MAX_HISTORICO = 30  # mensagens guardadas no context
 # O Aspa guarda o context por contato, mesmo depois de transferir. Conversa nova
 # comeca quando a anterior foi transferida ou ficou parada por este tempo.
 HORAS_CONVERSA_NOVA = float(os.environ.get("AGENTE_HORAS_CONVERSA_NOVA", "12"))
-# Se o cliente volta a falar com o agente pouco depois de uma transferencia, e a mesma
-# conversa (o Aspa ainda nao levou para a fila): nao recomeca, nao cumprimenta de novo.
-HORAS_APOS_TRANSFERENCIA = float(os.environ.get("AGENTE_HORAS_APOS_TRANSFERENCIA", "4"))
+# Depois de uma transferencia (variable), o Aspa encerra o bot e leva a conversa para a equipe.
+# Se uma mensagem volta ao agente depois disso, e um atendimento NOVO (0 = recomeca na hora).
+# So vale aumentar se o fluxo do Aspa nao encerrar o bot ao receber a variable.
+HORAS_APOS_TRANSFERENCIA = float(os.environ.get("AGENTE_HORAS_APOS_TRANSFERENCIA", "0"))
 # Aviso de privacidade (LGPD): vai uma vez por contato, junto da primeira resposta, sem "como posso ajudar".
 AVISO_PRIVACIDADE = os.environ.get(
     "AGENTE_AVISO_PRIVACIDADE",

@@ -155,7 +155,23 @@ def test_conversa_parada_ha_muito_tempo_recomeca():
     assert len(ctx2["historico"]) == 2 and ctx2["anterior"]["terminou"] == "parada"
 
 
-def test_cliente_volta_logo_apos_transferir_continua_a_mesma_conversa():
+def test_mensagem_depois_de_transferir_e_atendimento_novo():
+    # O Aspa encerra o bot ao receber a variable: o que volta depois e conversa nova.
+    cli = ClienteFalso([decisao(["Vou te passar pro RH."], destino="candidata", resumo="quer vaga"),
+                        decisao(["Recebi, tudo certo por aqui."])])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("quero trabalhar com vocês"))
+    out2 = ag.processar(corpo("teste de áudio", context=out1["context"]))
+    ctx = out2["context"]
+    assert ctx["anterior"]["destino"] == "candidata" and len(ctx["historico"]) == 2
+    enviado = json.dumps(cli.chamadas[1]["messages"], ensure_ascii=False)
+    assert "já foi encaminhada" not in enviado and "mantenha o mesmo destino" not in enviado
+    assert not out2.get("variable")
+
+
+def test_com_janela_apos_transferencia_continua_a_mesma_conversa(monkeypatch):
+    import agente
+    monkeypatch.setattr(agente, "HORAS_APOS_TRANSFERENCIA", 4.0)
     cli = ClienteFalso([decisao(["Sinto muito."], destino="reclamacao", resumo="atraso"),
                         decisao(["Já estou vendo isso."], destino="reclamacao")])
     ag = AgenteAspa(cliente=cli, documento="doc")
