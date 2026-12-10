@@ -320,3 +320,9 @@ def test_nome_guardado_nao_pergunta_de_novo():
     enviado = json.dumps(cli.chamadas[0]["messages"], ensure_ascii=False)
     assert "JÁ É CONHECIDO" in enviado and "Carla" in enviado
     assert out["context"]["cliente_nome"] == "Carla"
+
+
+def test_tira_abertura_de_robo_e_excesso_de_emoji():
+    cli = ClienteFalso([decisao(["Perfeito, Carla! Aí é a diária de 6h, R$ 245 😊", "Seria só uma vez? 🙏"])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("60 m²"))
+    assert [m["text"] for m in out["messages"]] == ["Aí é a diária de 6h, R$ 245 😊", "Seria só uma vez?"]
