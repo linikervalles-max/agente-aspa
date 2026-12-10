@@ -97,8 +97,8 @@ class Conexao:
             pass
 
     def entrar(self) -> None:
-        usuario = os.environ.get("CONEXAO_USUARIO", "")
-        senha = os.environ.get("CONEXAO_SENHA", "")
+        usuario = os.environ.get("CONEXAO_USUARIO", "").strip()
+        senha = os.environ.get("CONEXAO_SENHA", "").strip("\r\n")
         if not usuario or not senha:
             raise LoginFalhou("faltam CONEXAO_USUARIO/CONEXAO_SENHA")
         p = self.pagina
@@ -110,6 +110,12 @@ class Conexao:
             raise LoginFalhou("captcha na tela de login")
         campo_usuario = p.locator("input[type=email], input[name*=mail i], input[name*=login i], "
                                   "input[name*=usuario i], input[type=text]").first
+        try:  # so atributos do campo (nunca o valor), para saber se acertamos o campo de usuario
+            attrs = campo_usuario.evaluate("e => ({type: e.type, name: e.name, id: e.id, placeholder: e.placeholder})")
+            self.reg.eventos.append(f"campo de usuario: {attrs}; campos visiveis: "
+                                    f"{p.locator('input:visible').count()}")
+        except Exception:
+            pass
         self.em_login = True
         try:
             campo_usuario.fill(usuario)
@@ -120,7 +126,14 @@ class Conexao:
                 campo_senha.wait_for(state="detached", timeout=30000)
             except Exception:
                 if p.locator("input[type=password]").count():
-                    raise LoginFalhou("o login nao passou (usuario/senha ou codigo)")
+                    aviso = ""
+                    try:  # mensagem de erro que a tela mostrou (ex.: "usuario ou senha invalidos")
+                        aviso = p.locator(".toast, .alert, .error, .mat-error, mat-error, .swal2-html-container, "
+                                          "[role=alert], .invalid-feedback, .snackbar, simple-snack-bar").first.inner_text(timeout=2000)
+                    except Exception:
+                        pass
+                    raise LoginFalhou("o login nao passou (usuario/senha ou codigo)"
+                                      + (f"; a tela disse: {aviso[:150]}" if aviso else ""))
             p.wait_for_load_state("networkidle", timeout=30000)
         finally:
             self.em_login = False
