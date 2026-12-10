@@ -30,7 +30,7 @@ from area import achar_cep, verificar_cep
 
 log = logging.getLogger("agente_aspa")
 
-MODELO = os.environ.get("AGENTE_MODELO", "claude-opus-5-5")
+MODELO = os.environ.get("AGENTE_MODELO", "claude-sonnet-5-5")  # Opus 5.5 como alternativa: AGENTE_MODELO=claude-opus-5-5
 ESFORCO = os.environ.get("AGENTE_ESFORCO", "medium")  # medium: texto mais natural; "low" se precisar de mais velocidade
 TEMPO_MAXIMO_S = float(os.environ.get("AGENTE_TEMPO_MAXIMO_S", "25"))
 AREA_VERSAO = 3  # aumente quando a regra de area mudar: CEPs ja consultados sao conferidos de novo

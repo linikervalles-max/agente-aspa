@@ -40,7 +40,7 @@ python simular.py                      # conversa de teste (usa a API, tem custo
 AGENTE_TOKEN=um-segredo uvicorn servidor:app --port 8080
 ```
 
-Configurações (variáveis de ambiente): `AGENTE_MODELO` (padrão `claude-opus-5-5`), `AGENTE_ESFORCO` (padrão `low`, para responder rápido), `AGENTE_TEMPO_MAXIMO_S` (padrão 20), `AGENTE_CONTEXTO` (caminho do contexto), `AGENTE_TOKEN`, `AGENTE_LIGADO`.
+Configurações (variáveis de ambiente): `AGENTE_MODELO` (padrão `claude-sonnet-5-5`; `claude-opus-5-5` como alternativa), `AGENTE_ESFORCO` (padrão `medium`), `AGENTE_TEMPO_MAXIMO_S` (padrão 25), `AGENTE_CONTEXTO` (caminho do contexto), `AGENTE_TOKEN`, `AGENTE_LIGADO`.
 
 O agente usa o recurso de fallback do servidor da Anthropic (`fallbacks: "default"`): se o modelo principal recusar uma resposta, outro modelo responde na mesma chamada.
 
