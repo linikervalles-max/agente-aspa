@@ -43,6 +43,28 @@ def situacao() -> dict:
     return {"transcricao": f"ligada ({provedor}), {estado}"}
 
 
+_ASSINATURAS = [(b"OggS", "ogg", "audio/ogg"), (b"ID3", "mp3", "audio/mpeg"), (b"\xff\xfb", "mp3", "audio/mpeg"),
+                (b"RIFF", "wav", "audio/wav"), (b"\x1aE\xdf\xa3", "webm", "audio/webm")]
+
+
+def _nome_do_arquivo(dados: bytes, content_type: str) -> tuple[str, bytes, str]:
+    """Nome e tipo certos para o provedor decodificar (o WhatsApp manda ogg/opus, mas pode vir mp4/aac/mp3)."""
+    for inicio, ext, tipo in _ASSINATURAS:
+        if dados.startswith(inicio):
+            break
+    else:
+        if dados[4:8] == b"ftyp":
+            ext, tipo = "m4a", "audio/mp4"
+        elif "mpeg" in content_type:
+            ext, tipo = "mp3", "audio/mpeg"
+        elif "mp4" in content_type or "aac" in content_type or "m4a" in content_type:
+            ext, tipo = "m4a", "audio/mp4"
+        else:
+            ext, tipo = "ogg", "audio/ogg"
+    ULTIMO["formato_detectado"] = ext
+    return (f"audio.{ext}", dados, tipo)
+
+
 def transcrever(url: str, baixar=None, enviar=None) -> str:
     """Texto do audio, ou "" se nao deu."""
     chave = os.environ.get("TRANSCRICAO_CHAVE", "").strip()
@@ -61,6 +83,7 @@ def transcrever(url: str, baixar=None, enviar=None) -> str:
             r = httpx.get(url, timeout=TEMPO_S, follow_redirects=True)
             r.raise_for_status()
             dados = r.content
+            ULTIMO["content_type"] = r.headers.get("content-type", "")
         ULTIMO["bytes_baixados"] = len(dados or b"")
         if not dados or len(dados) > MAX_BYTES:
             ULTIMO["resultado"] = "audio vazio ou grande demais"
@@ -70,11 +93,12 @@ def transcrever(url: str, baixar=None, enviar=None) -> str:
             ULTIMO["resultado"] = "transcrito" if texto else "provedor devolveu vazio"
             return texto
         r = httpx.post(endpoint, timeout=TEMPO_S, headers={"Authorization": f"Bearer {chave}"},
-                       files={"file": ("audio.ogg", dados, "audio/ogg")},
+                       files={"file": _nome_do_arquivo(dados, ULTIMO.get("content_type", ""))},
                        data={"model": modelo, "language": "pt", "response_format": "json"})
         r.raise_for_status()
         texto = (r.json().get("text") or "").strip()
         ULTIMO["resultado"] = "transcrito" if texto else "provedor devolveu vazio"
+        ULTIMO["palavras_transcritas"] = len(texto.split())  # so a contagem, sem o conteudo
         return texto
     except httpx.HTTPStatusError as e:
         ULTIMO["resultado"] = f"erro HTTP {e.response.status_code} em {e.request.url.host}"
