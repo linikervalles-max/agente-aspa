@@ -92,7 +92,7 @@ class _Pagina(BaseHTTPRequestHandler):
             resumo = {"estado": _ULTIMO.get("estado"), "erro": _ULTIMO.get("erro"), "segundos": _ULTIMO.get("segundos"),
                       "eventos": len(_ULTIMO.get("eventos") or []), "respostas": len(_ULTIMO.get("respostas") or []),
                       "bloqueadas": len(_ULTIMO.get("bloqueadas") or []), "painel_senha_configurada": bool(senha)}
-            self._enviar(200, json.dumps(resumo, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            self._enviar(200, json.dumps(resumo, ensure_ascii=False).encode(), "text/plain; charset=utf-8")
         elif not ok:
             texto = ("Falta a variavel PAINEL_SENHA neste servico." if not senha
                      else "Digite qualquer usuario e a PAINEL_SENHA.")
@@ -102,8 +102,12 @@ class _Pagina(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(texto.encode())
         else:
-            corpo = json.dumps(_ULTIMO, ensure_ascii=False, indent=1, default=str).encode()
-            self._enviar(200, corpo, "application/json; charset=utf-8")
+            import html as _html
+            texto = json.dumps(_ULTIMO, ensure_ascii=False, indent=1, default=str)
+            corpo = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                     "<title>descoberta</title><pre style='white-space:pre-wrap;font-size:12px'>"
+                     + _html.escape(texto) + "</pre>").encode()
+            self._enviar(200, corpo, "text/html; charset=utf-8")
 
     def _enviar(self, status: int, corpo: bytes, tipo: str) -> None:
         self.send_response(status)
