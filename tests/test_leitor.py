@@ -47,8 +47,8 @@ def test_trava_so_leitura(metodo, url, login, esperado):
 PAGINA = r"""<!doctype html><html><body><div id=app></div><script>
 const api=(m,u,b)=>fetch(u,{method:m,headers:{'content-type':'application/json'},body:b?JSON.stringify(b):undefined}).then(r=>r.json()).catch(()=>null);
 function tela(){const a=document.getElementById('app');const h=location.hash||'#/home';
- if(!localStorage.t){a.innerHTML='<form id=f><input type=email name=email><input type=password name=senha><button>Entrar</button></form>';
-  document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await api('POST','/api/auth/login',{});localStorage.t=r.token;location.hash='#/home';tela();};return;}
+ if(!localStorage.t){a.innerHTML='<div style=display:none><input type=text name=esqueci></div><form id=f><input type=text name=usuario><input type=password name=senha><button>Entrar</button></form>';
+  document.getElementById('f').onsubmit=async e=>{e.preventDefault();const u=document.querySelector('[name=usuario]').value;const r=await api('POST','/api/auth/login',{u});if(u!=='usuario@teste'){return;}localStorage.t=r.token;location.hash='#/home';tela();};return;}
  if(h.startsWith('#/atendimentos')){api('GET','/api/atendimentos?inicio=1');a.innerHTML='<span>PENDENTES</span><span id=p>PROGRAMADOS</span><span>PREVISTOS</span>';
   [...a.querySelectorAll('span')].forEach(s=>s.onclick=()=>api('GET','/api/atendimentos?aba='+s.textContent));return;}
  if(/#\/prestadores\/\d+/.test(h)){api('GET','/api/prestadores/7');api('PUT','/api/prestadores/7/visto',{});

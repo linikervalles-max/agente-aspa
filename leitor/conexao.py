@@ -108,8 +108,12 @@ class Conexao:
         campo_senha.wait_for(state="visible", timeout=30000)
         if p.locator("iframe[src*=captcha], iframe[src*=recaptcha], .g-recaptcha, .h-captcha").count():
             raise LoginFalhou("captcha na tela de login")
-        campo_usuario = p.locator("input[type=email], input[name*=mail i], input[name*=login i], "
-                                  "input[name*=usuario i], input[type=text]").first
+        # campo de usuario: o input VISIVEL (nao senha) do mesmo formulario da senha. A tela tem
+        # tambem o campo escondido de "esqueci a senha", que nao pode ser o escolhido.
+        visiveis = "input:visible:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=radio])"
+        form = p.locator("form", has=p.locator("input[type=password]")).first
+        campo_usuario = form.locator(visiveis).first if form.count() and form.locator(visiveis).count() \
+            else p.locator(visiveis).first
         try:  # so atributos do campo (nunca o valor), para saber se acertamos o campo de usuario
             attrs = campo_usuario.evaluate("e => ({type: e.type, name: e.name, id: e.id, placeholder: e.placeholder})")
             self.reg.eventos.append(f"campo de usuario: {attrs}; campos visiveis: "
