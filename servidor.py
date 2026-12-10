@@ -103,6 +103,8 @@ def _registrar(request: Request, status: int, detalhe: str, corpo: object = None
         "content_type": request.headers.get("content-type", ""),
         "chaves_do_corpo": sorted(corpo.keys()) if isinstance(corpo, dict) else type(corpo).__name__,
         "tipo_message": type(corpo.get("message")).__name__ if isinstance(corpo, dict) else "",
+        "type_da_message": str((corpo.get("message") or {}).get("type")) if isinstance(corpo, dict) and isinstance(corpo.get("message"), dict) else "",
+        "formato_message": _formato(corpo.get("message")) if isinstance(corpo, dict) else "",  # so tipos/tamanhos, sem conteudo
         "tipo_context": type(corpo.get("context")).__name__ if isinstance(corpo, dict) else "",
         "context_recebido": _forma(corpo.get("context")) if isinstance(corpo, dict) else "",
         "chaves_do_contact": (sorted(corpo["contact"].keys()) if isinstance(corpo, dict) and isinstance(corpo.get("contact"), dict)
