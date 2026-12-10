@@ -716,7 +716,9 @@ class AgenteAspa:
         blocos, texto_hist = _conteudo_do_cliente(message)
         if transcrito:
             blocos = [{"type": "text", "text": "[O cliente mandou um ÁUDIO. Transcrição automática, pode ter "
-                       "pequenos erros; responda normalmente, sem comentar que era áudio:] " + transcrito}]
+                       "pequenos erros; responda normalmente, sem comentar que era áudio. Se fizer sentido mas não tiver "
+                       "um pedido claro, NÃO diga que não entendeu o áudio: responda ao que der e pergunte, curto, "
+                       "o que a pessoa precisa. Só peça para escrever se o texto for realmente sem sentido:] " + transcrito}]
             texto_hist = f"[áudio] {transcrito}"
         for achado in asaas.documentos_no_texto(" ".join([texto_hist, *(corpo.get("_em_paralelo") or [])])):
             ctx.setdefault("cobranca", {})["doc_informado"] = achado  # guardado so no context, fora do historico
