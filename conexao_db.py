@@ -118,9 +118,24 @@ def esquecer(phone: str) -> None:
     _cache.pop(final_tel(phone), None)
 
 
+_TIPOS_RUA = r"(rua|r\.|avenida|av\.?|alameda|al\.|travessa|tv\.|praca|praça|rodovia|estrada|beco|via)"
+
+
+def rua_anonimizada(rua: Any) -> str:
+    """Regra do De (10/12): dado sensivel ao cliente sempre anonimizado. "Rua Pernambuco" -> "Rua Per***"."""
+    texto = str(rua or "").strip()
+    if not texto:
+        return ""
+    m = re.match(_TIPOS_RUA + r"\s+(.*)", texto, re.I)
+    tipo, nome = (m.group(1), m.group(2)) if m else ("", texto)
+    nome = re.sub(r"[\d,].*$", "", nome).strip()  # nunca numero
+    mascarado = (nome[:3] + "***") if len(nome) > 3 else "***"
+    return f"{tipo} {mascarado}".strip()
+
+
 def _local_curto(l: dict) -> str:
-    """Rua e bairro, sem numero nem complemento (para conferir de forma parcial)."""
-    partes = [l.get("endereco"), l.get("bairro"), l.get("cidade")]
+    """Rua anonimizada e bairro, sem numero nem complemento (para conferir de forma parcial)."""
+    partes = [rua_anonimizada(l.get("endereco")), l.get("bairro"), l.get("cidade")]
     texto = ", ".join(p for p in partes if p)
     extra = " / ".join(str(x) for x in (l.get("tipo"), l.get("subtipo")) if x)
     if l.get("tamanho_m2"):
@@ -158,7 +173,7 @@ def descrever(dados: dict) -> str:
         linhas = []
         for a in ags:
             l = locais_por_id.get(a.get("endereco_id")) or {}
-            onde = ", ".join(x for x in (l.get("endereco"), l.get("bairro")) if x)
+            onde = ", ".join(x for x in (rua_anonimizada(l.get("endereco")), l.get("bairro")) if x)
             txt = f"{_data_br(a['data'])}"
             if a.get("turnos"):
                 txt += " " + "/".join(a["turnos"])

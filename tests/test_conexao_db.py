@@ -79,7 +79,7 @@ def test_descrever_sem_numero_nem_profissional():
                           "servico": "Diária 8h", "endereco_id": 70}],
         "agenda_em": datetime.now(timezone.utc), "agenda_fresca": True}
     t = cx.descrever(dados)
-    assert "Rua A, Sion" in t and "sexta 11/12 Manhã às 08:00" in t and "PAGAMENTO PENDENTE" in t
+    assert "Rua A, Sion" not in t and "Rua ***, Sion" in t and "sexta 11/12 Manhã às 08:00" in t and "PAGAMENTO PENDENTE" in t
     assert "sala 5" not in t and ", 10" not in t and "desatualizada" not in t
     dados["agenda_fresca"] = False
     assert "desatualizada" in cx.descrever(dados)
@@ -150,7 +150,7 @@ def test_agente_consulta_vaga_e_responde_de_novo():
     assert saida["messages"][0]["text"].startswith("Quinta tem sim")
     assert cxf.vagas_pedidas[0][0] == "2026-12-17"
     assert cxf.vagas_pedidas[0][2]["tipo"] == "empresa" and cxf.vagas_pedidas[0][2]["aceita_fumante"] is False
-    assert "Rua A, Sion" in _estado(modelo.chamadas[0]) and "Consulta de vagas LIGADA" in _estado(modelo.chamadas[0])
+    assert "Rua ***, Sion" in _estado(modelo.chamadas[0]) and "Consulta de vagas LIGADA" in _estado(modelo.chamadas[0])
     assert "HÁ profissional" in _estado(modelo.chamadas[1])
     assert cxf.pedidos_leitor == []  # ja estava no cadastro
 
@@ -220,9 +220,16 @@ def test_ponta_a_ponta_no_postgres(banco):
     banco.registrar("agenda", datetime.now(timezone.utc), True)
     d = cx.dados_do_telefone("5531999990000")
     assert d["clientes"][0]["nome"] == "Empresa X" and d["agendamentos"][0]["servico"] == "Diária 4h"
-    assert d["agenda_fresca"] is True and "Rua A, Sion" in cx.descrever(d)
+    assert d["agenda_fresca"] is True and "Rua ***, Sion" in cx.descrever(d)
     # Ana ocupada de manha nesse dia, livre a tarde
     assert cx.vagas(dia.isoformat(), ["manha"], {"tipo": "empresa"})["resultado"] == "sem_vaga"
     assert cx.vagas(dia.isoformat(), ["tarde"], {"tipo": "empresa"})["resultado"] == "ha_vaga"
     assert cx.vagas(hoje.isoformat(), ["tarde"], {})["resultado"] == "equipe_confirma"
     assert cx.dados_do_telefone("5531988887777")["clientes"] == []
+
+
+def test_rua_anonimizada():
+    assert cx.rua_anonimizada("Rua Pernambuco") == "Rua Per***"
+    assert cx.rua_anonimizada("Av. Afonso Pena, 1000") == "Av. Afo***"
+    assert cx.rua_anonimizada("Alameda da Serra 50") == "Alameda da ***"
+    assert cx.rua_anonimizada("") == "" and "123" not in cx.rua_anonimizada("Rua 123")
