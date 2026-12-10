@@ -51,6 +51,7 @@ class Conexao:
         self._auth = ""
         self._api_base = ""
         self._ids: dict[str, Any] = {}
+        self.login_rede: list[str] = []
         self.reg = Registro()
         self.browser = self.contexto = self.pagina = None
 
@@ -66,8 +67,14 @@ class Conexao:
         log.warning("BLOQUEADA %s %s", req.method, caminho_mascarado(req.url))
         route.abort("blockedbyclient")
 
+    def _login_rede(self, tipo: str, req: Any, detalhe: Any = "") -> None:
+        """Durante o login: anota pedidos que nao sejam GET para a API, e falhas de rede (sem valores)."""
+        if self.em_login and API.search(req.url) and req.method != "GET":
+            self.login_rede.append(f"{tipo} {req.method} {caminho_mascarado(req.url)[:50]} {detalhe}".strip())
+
     def _resposta(self, resp: Any) -> None:
         try:
+            self._login_rede("resposta", resp.request, resp.status)
             if not API.search(resp.url) or "json" not in (resp.headers.get("content-type") or ""):
                 return
             if "/business_unit/" in resp.url and not self._api_base:
@@ -108,6 +115,8 @@ class Conexao:
         self.contexto.route("**/*", self._rota)
         self.pagina = self.contexto.new_page()
         self.pagina.on("response", self._resposta)
+        self.pagina.on("request", lambda r: self._login_rede("enviado", r))
+        self.pagina.on("requestfailed", lambda r: self._login_rede("FALHOU", r, (r.failure or "")[:60]))
         self.pagina.on("dialog", lambda d: d.dismiss())  # nunca confirma nada
 
     def fechar(self) -> None:
@@ -146,6 +155,15 @@ class Conexao:
             campo_usuario.fill(usuario)
             campo_senha.fill(senha)
             campo_senha.press("Enter")
+            try:  # se o Enter nao enviou nada, clica no botao ENTRAR (e so o botao do login)
+                p.wait_for_timeout(3000)
+                if not self.login_rede and p.locator("input[type=password]").count():
+                    botao = p.get_by_role("button", name=re.compile(r"^\s*entrar\s*$", re.I)).first
+                    if botao.count():
+                        botao.click(timeout=5000)
+                        self.reg.eventos.append("login: cliquei em ENTRAR")
+            except Exception:
+                pass
             # espera o campo de senha sumir (entrou) ou dar erro
             try:
                 campo_senha.wait_for(state="detached", timeout=30000)
@@ -172,7 +190,7 @@ class Conexao:
 
     def _pistas_login(self) -> str:
         """O que ajuda a entender a falha, sem dados: requisicoes barradas pela trava e o texto da tela."""
-        pistas = ""
+        pistas = "; rede: " + (" | ".join(self.login_rede[-4:]) or "nenhum pedido de login saiu")
         barradas = [f"{b['metodo']} {b['caminho'][:60]}" for b in self.reg.bloqueadas if b.get("tela") == "login"][-3:]
         if barradas:
             pistas += "; barradas: " + ", ".join(barradas)
