@@ -87,12 +87,20 @@ class _Pagina(BaseHTTPRequestHandler):
                 ok = hmac.compare_digest(base64.b64decode(auth[6:]).decode().partition(":")[2], senha)
             except Exception:
                 ok = False
-        if self.path.split("?")[0] == "/saude":
-            self._enviar(200, b"ok", "text/plain")
+        if self.path.split("?")[0] in ("/saude", "/"):
+            # sem senha: so o estado, o erro e contagens (nenhum formato, nenhum dado)
+            resumo = {"estado": _ULTIMO.get("estado"), "erro": _ULTIMO.get("erro"), "segundos": _ULTIMO.get("segundos"),
+                      "eventos": len(_ULTIMO.get("eventos") or []), "respostas": len(_ULTIMO.get("respostas") or []),
+                      "bloqueadas": len(_ULTIMO.get("bloqueadas") or []), "painel_senha_configurada": bool(senha)}
+            self._enviar(200, json.dumps(resumo, ensure_ascii=False).encode(), "application/json; charset=utf-8")
         elif not ok:
+            texto = ("Falta a variavel PAINEL_SENHA neste servico." if not senha
+                     else "Digite qualquer usuario e a PAINEL_SENHA.")
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="leitor"')
+            self.send_header("content-type", "text/plain; charset=utf-8")
             self.end_headers()
+            self.wfile.write(texto.encode())
         else:
             corpo = json.dumps(_ULTIMO, ensure_ascii=False, indent=1, default=str).encode()
             self._enviar(200, corpo, "application/json; charset=utf-8")
@@ -100,6 +108,8 @@ class _Pagina(BaseHTTPRequestHandler):
     def _enviar(self, status: int, corpo: bytes, tipo: str) -> None:
         self.send_response(status)
         self.send_header("content-type", tipo)
+        self.send_header("content-length", str(len(corpo)))
+        self.send_header("cache-control", "no-store")
         self.end_headers()
         self.wfile.write(corpo)
 
