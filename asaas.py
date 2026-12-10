@@ -1,8 +1,9 @@
-"""Leitura de cobrancas no Asaas para o agente reenviar boleto ou Pix copia e cola.
+"""Leitura de cobrancas e notas fiscais no Asaas para o agente reenviar boleto,
+Pix copia e cola ou o PDF da nota fiscal.
 
 So le (GET): nao cria, nao altera e nao cancela nada. A chave fica na variavel
-ASAAS_API_KEY do Railway (de preferencia so com permissao de leitura de Cobrancas e
-Clientes) e ASAAS_AMBIENTE escolhe "sandbox" (padrao) ou "producao".
+ASAAS_API_KEY do Railway (de preferencia so com permissao de leitura de Cobrancas,
+Clientes e Notas fiscais: PAYMENT, CUSTOMER e INVOICE em READ) e ASAAS_AMBIENTE escolhe "sandbox" (padrao) ou "producao".
 
 Seguranca: so libera cobranca quando o CPF/CNPJ informado existe no Asaas E o
 telefone do WhatsApp bate com o celular ou telefone do cadastro. Caso contrario
@@ -26,6 +27,7 @@ URLS = {"sandbox": "https://api-sandbox.asaas.com/v3", "producao": "https://api.
 PREFIXOS = {"sandbox": "$aact_hmlg_", "producao": "$aact_prod_"}
 TEMPO_S = float(os.environ.get("ASAAS_TEMPO_S", "6"))
 MAX_COBRANCAS = 5
+MAX_NOTAS = 5
 EM_ABERTO = ("PENDING", "OVERDUE")
 
 
@@ -112,10 +114,12 @@ def _get(caminho: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def buscar_cobrancas(documento: str, whatsapp: str) -> dict[str, Any]:
-    """Cobrancas em aberto (a vencer e vencidas) do cliente, se o telefone conferir.
+    """Cobrancas em aberto (a vencer e vencidas) e ultimas notas fiscais emitidas do
+    cliente, se o telefone conferir.
 
-    Retorna {"resultado": "ok", "cobrancas": [...]} | {"resultado": "nao_confere"} |
-    {"resultado": "falha"}."""
+    Retorna {"resultado": "ok", "cobrancas": [...], "notas": [...] | None} |
+    {"resultado": "nao_confere"} | {"resultado": "falha"}. notas None = nao deu para
+    consultar (ex.: chave sem permissao de notas fiscais); as cobrancas seguem valendo."""
     doc = so_digitos(documento)
     if not documento_valido(doc):
         return {"resultado": "nao_confere"}
@@ -135,7 +139,25 @@ def buscar_cobrancas(documento: str, whatsapp: str) -> dict[str, Any]:
         log.exception("asaas: falha ao buscar cobrancas")
         return {"resultado": "falha"}
     cobrancas.sort(key=lambda p: p.get("dueDate") or "")
-    return {"resultado": "ok", "cobrancas": [
+    notas: list[dict[str, Any]] | None = []
+    try:
+        for dono in donos:
+            dados = _get("/invoices", {"customer": dono["id"], "status": "AUTHORIZED", "limit": 20})
+            notas += [n for n in dados.get("data", []) if n.get("pdfUrl")]
+        notas.sort(key=lambda n: n.get("effectiveDate") or "", reverse=True)  # mais recentes primeiro
+    except Exception:
+        log.exception("asaas: falha ao buscar notas fiscais (chave sem permissao INVOICE?)")
+        notas = None
+    return {"resultado": "ok", "notas": None if notas is None else [
+        {
+            "numero_nf": str(n.get("number") or ""),
+            "valor": n.get("value"),
+            "emissao": n.get("effectiveDate") or "",
+            "descricao": (n.get("serviceDescription") or "")[:80],
+            "link_pdf": n.get("pdfUrl") or "",
+        }
+        for n in notas[:MAX_NOTAS]
+    ], "cobrancas": [
         {
             "id": p.get("id"),
             "valor": p.get("value"),

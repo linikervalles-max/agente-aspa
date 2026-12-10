@@ -51,7 +51,9 @@ class AsaasFalso:
         self.resultado = resultado or {"resultado": "ok", "cobrancas": [{
             "id": "pay_1", "valor": 245.0, "vencimento": "2026-12-15", "descricao": "Diária 6h",
             "vencida": False, "forma": "BOLETO", "link_boleto": "https://sandbox.asaas.com/b/pdf/1",
-            "link_fatura": "https://sandbox.asaas.com/i/1"}]}
+            "link_fatura": "https://sandbox.asaas.com/i/1"}],
+            "notas": [{"numero_nf": "123", "valor": 245.0, "emissao": "2026-12-05", "descricao": "Diária",
+                       "link_pdf": "https://sandbox.asaas.com/nf/123.pdf"}]}
         self.pix, self.linha, self.buscas = pix, linha, []
 
     def buscar_cobrancas(self, doc, phone):
@@ -119,6 +121,11 @@ def test_buscar_lista_pendentes_e_vencidas(monkeypatch):
     def get(caminho, params=None):
         if caminho == "/customers":
             return {"data": [{"id": "cus_1", "mobilePhone": "31999990000"}]}
+        if caminho == "/invoices":
+            assert params == {"customer": "cus_1", "status": "AUTHORIZED", "limit": 20}
+            return {"data": [{"number": "1", "effectiveDate": "2026-11-01", "value": 200, "pdfUrl": "https://n1"},
+                             {"number": "2", "effectiveDate": "2026-12-01", "value": 245, "pdfUrl": "https://n2"},
+                             {"number": "3", "effectiveDate": "2026-12-02", "value": 245, "pdfUrl": None}]}
         if params["status"] == "OVERDUE":
             return {"data": [{"id": "pay_old", "value": 200, "dueDate": "2026-11-30", "status": "OVERDUE",
                               "billingType": "PIX"}]}
@@ -129,6 +136,19 @@ def test_buscar_lista_pendentes_e_vencidas(monkeypatch):
     assert r["resultado"] == "ok"
     assert [c["id"] for c in r["cobrancas"]] == ["pay_old", "pay_new"]
     assert r["cobrancas"][0]["vencida"] is True
+    assert [n["link_pdf"] for n in r["notas"]] == ["https://n2", "https://n1"]  # recente primeiro, sem PDF fica fora
+
+
+def test_sem_permissao_de_notas_mantem_cobrancas(monkeypatch):
+    def get(caminho, params=None):
+        if caminho == "/customers":
+            return {"data": [{"id": "cus_1", "mobilePhone": "31999990000"}]}
+        if caminho == "/invoices":
+            raise RuntimeError("403")
+        return {"data": [{"id": "pay_1", "value": 245, "dueDate": "2026-12-15", "status": params["status"]}]}
+    monkeypatch.setattr(asaas, "_get", get)
+    r = asaas.buscar_cobrancas(CPF, WHATS)
+    assert r["resultado"] == "ok" and r["notas"] is None and len(r["cobrancas"]) == 2
 
 
 def test_buscar_cpf_invalido_nem_consulta(monkeypatch):
@@ -211,3 +231,20 @@ def test_desligado_sem_chave(monkeypatch):
     saida = ag.processar(corpo(CPF))
     assert falso.buscas == [] and saida["variable"] == "financeiro"
     assert "DESLIGADO" in ag.cliente.chamadas[0]["messages"][-1]["content"][-1]["text"]
+
+
+def test_reenvia_nota_fiscal():
+    ag = agente([dec([], acao="buscar", cpf=CPF), dec(["Segue a nota de 05/12:"], acao="enviar", numero=1, forma="nota")])
+    saida = ag.processar(corpo(f"{CPF} me manda a nota"))
+    assert [m["text"] for m in saida["messages"]] == ["Segue a nota de 05/12:", "https://sandbox.asaas.com/nf/123.pdf"]
+    estado = ag.cliente.chamadas[1]["messages"][-1]["content"][-1]["text"]
+    assert "N1) nº 123, emitida 05/12/2026, R$ 245,00" in estado and "nf/123" not in estado
+
+
+def test_nota_indisponivel_vai_para_financeiro():
+    falso = AsaasFalso()
+    falso.resultado = {**falso.resultado, "notas": None}
+    ag = agente([dec([], acao="buscar", cpf=CPF), dec(["Segue:"], acao="enviar", numero=1, forma="nota")], falso)
+    saida = ag.processar(corpo(CPF))
+    assert "indisponível" in ag.cliente.chamadas[1]["messages"][-1]["content"][-1]["text"]
+    assert saida["variable"] == "financeiro"

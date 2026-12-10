@@ -107,14 +107,15 @@ ESQUEMA_DECISAO: dict[str, Any] = {
             "type": "object",
             "additionalProperties": False,
             "required": ["acao", "cpf_cnpj", "numero", "forma"],
-            "description": "Reenvio de boleto ou Pix de cobrança JÁ EMITIDA. acao vazia = não precisa. "
+            "description": "Reenvio de boleto, Pix ou nota fiscal JÁ EMITIDOS. acao vazia = não precisa. "
                            "buscar: o cliente mandou o CPF/CNPJ do cadastro (cpf_cnpj = só o que ele escreveu). "
-                           "enviar: a lista de cobranças já foi conferida, o cliente escolheu qual (numero da lista) e como (forma).",
+                           "enviar: a lista já foi conferida e o cliente escolheu: forma boleto/pix + numero da cobrança (C1, C2... use 1, 2), "
+                           "ou forma nota + numero da nota fiscal (N1, N2... use 1, 2).",
             "properties": {
                 "acao": {"type": "string", "enum": ["", "buscar", "enviar"]},
                 "cpf_cnpj": {"type": "string"},
-                "numero": {"type": "integer", "description": "Número da cobrança na lista (1, 2, 3...); 0 se não for enviar."},
-                "forma": {"type": "string", "enum": ["", "boleto", "pix"]},
+                "numero": {"type": "integer", "description": "Número na lista (1, 2, 3...): da cobrança para boleto/pix, da nota para nota; 0 se não for enviar."},
+                "forma": {"type": "string", "enum": ["", "boleto", "pix", "nota"]},
             },
         },
         "pedido": {
@@ -190,7 +191,7 @@ Exemplo RUIM (nunca faça assim): "Oi, boa tarde! Perfeito! Entendi sua solicita
 Regras:
 - Use somente as informações do DOCUMENTO DE CONTEXTO abaixo. Se a resposta não estiver lá, não invente: transfira com destino "humano".
 - Fale das profissionais como "profissionais" ou "equipe". Nunca use "faxineira", "funcionária" ou "parceira". Não cite NR35.
-- Nunca peça nem aceite dados bancários, senhas, número de cartão ou documentos pessoais. Única exceção: o CPF ou CNPJ do cadastro, só para reenviar boleto ou Pix de cobrança já emitida (veja abaixo).
+- Nunca peça nem aceite dados bancários, senhas, número de cartão ou documentos pessoais. Única exceção: o CPF ou CNPJ do cadastro, só para reenviar boleto, Pix ou nota fiscal já emitidos (veja abaixo).
 - Não prometa preço, prazo, data ou profissional específica que não estejam no documento.
 - Para orçamento, colete os dados da seção "Como qualificar um pedido", aos poucos.
 - Para vidros, fachadas, pisos e pós-obra, peça 2 ou 3 fotos (uma do todo, outras de perto).
@@ -206,13 +207,14 @@ Regras:
 - Endereço completo: quando o cliente manda o CEP, a rua, o bairro e a cidade vêm em "Área conferida pelo CEP". Peça só o número e o complemento (apto, bloco, sala), sem pedir de novo o que o CEP já traz. Ao confirmar o atendimento ou fechar o pedido, escreva o endereço completo numa linha para o cliente conferir. Ex.: "Só pra conferir: Rua Pernambuco, 1000, apto 302, Savassi, Belo Horizonte, CEP 30130-150. Tá certinho?" Guarde o mesmo endereço em pedido.endereco e no resumo_para_equipe. Se o CEP não trouxer a rua (CEP geral da cidade), peça a rua também.
 - Sem CEP, use o bairro e a cidade com a seção "Área atendida" do documento. Nunca decida "fora_area" só por achismo.
 
-Reenvio de boleto ou Pix (cobrança JÁ EMITIDA; o cliente pede "manda o boleto de novo", "perdi o Pix", "a segunda via"):
-- Só funciona quando o estado diz "Reenvio de cobrança LIGADO". Desligado: destino "financeiro", como qualquer assunto de cobrança.
+Reenvio de boleto, Pix ou nota fiscal (JÁ EMITIDOS; o cliente pede "manda o boleto de novo", "perdi o Pix", "a segunda via", "me manda a nota"):
+- Só funciona quando o estado diz "Reenvio de cobrança LIGADO". Desligado: destino "financeiro", como qualquer assunto de cobrança ou nota.
 - 1) Peça o CPF ou CNPJ do cadastro, numa frase curta. 2) Quando o cliente mandar, use consulta_cobranca.acao "buscar" com o que ele escreveu; o sistema confere e mostra o resultado em "Cobranças do cliente". Não diga "vou verificar": a consulta acontece antes de você responder.
+- Nota fiscal: o resultado lista as notas emitidas (N1, N2...). Use acao "enviar", forma "nota" e o numero da nota (a mais recente é N1; se o cliente não disse qual e houver mais de uma, pergunte mostrando data e valor). O sistema manda o link do PDF. "Notas fiscais: indisponível" ou nenhuma nota: diga que já deixou anotado pro financeiro mandar e use destino "financeiro".
 - Resultado "ok": se houver uma cobrança só e o cliente já disse boleto ou Pix, use acao "enviar" na mesma resposta. Se não disse, pergunte "Prefere boleto ou Pix?". Se houver mais de uma, mostre vencimento e valor de cada numa frase curta e pergunte qual.
 - acao "enviar" (numero da lista + forma): escreva só UMA mensagem curta de introdução, ex.: "Segue o Pix da de 15/12, R$ 245,00:". NUNCA escreva link, linha digitável ou código Pix: o sistema manda o código logo depois da sua mensagem, numa mensagem sozinha. Cobrança vencida: avise numa frase curta que o valor pode vir com multa e juros.
 - Resultado "nao_confere" ou "falha": não diga se o CPF é ou não cliente. Diga que já deixou anotado pro financeiro mandar aqui e use destino "financeiro".
-- Resultado "nenhuma": diga que não achou cobrança em aberto e pergunte se pode ajudar em outra coisa (sem transferir, a não ser que ele insista: "financeiro").
+- Sem cobrança em aberto (e o cliente queria boleto/Pix): diga que não achou cobrança em aberto e pergunte se pode ajudar em outra coisa (sem transferir, a não ser que ele insista: "financeiro").
 - Isto é diferente da chave Pix fixa do documento, que é para quem acabou de fechar um serviço sem cobrança emitida.
 
 Quando transferir (destino diferente de "continuar"):
@@ -355,7 +357,8 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
         if cobranca:
             estado += "\nCobranças do cliente (já consultado agora; responda com isso): " + cobranca
         elif lista is not None:
-            estado += "\nCobranças do cliente (já conferidas antes nesta conversa): " + _descrever_cobrancas(lista)
+            estado += "\nCobranças do cliente (já conferidas antes nesta conversa): " + _descrever_cobrancas(
+                lista, (ctx.get("cobranca") or {}).get("notas"))
     else:
         estado += "\nReenvio de cobrança DESLIGADO: boleto ou Pix de cobrança já emitida vai para destino \"financeiro\"."
     if ctx.get("area"):
@@ -392,7 +395,7 @@ def _chave_pix_sozinha(textos: list[str]) -> list[str]:
 
 MINUTOS_COBRANCA = 30  # lista conferida vale por este tempo na conversa
 MAX_TENTATIVAS_DOC = 2
-MENSAGEM_COBRANCA_FALHA = "Não consegui puxar o código agora 😕 Já deixei anotado pro nosso financeiro te mandar aqui."
+MENSAGEM_COBRANCA_FALHA = "Não consegui puxar isso agora 😕 Já deixei anotado pro nosso financeiro te mandar aqui."
 
 
 def _cobrancas_validas(ctx: dict[str, Any]) -> list[dict[str, Any]] | None:
@@ -402,16 +405,28 @@ def _cobrancas_validas(ctx: dict[str, Any]) -> list[dict[str, Any]] | None:
     return cob["lista"]
 
 
-def _descrever_cobrancas(lista: list[dict[str, Any]]) -> str:
-    if not lista:
-        return "resultado nenhuma (o cliente não tem cobrança em aberto)."
+def _data_br(iso: str) -> str:
+    return "/".join(reversed((iso or "")[:10].split("-")))
+
+
+def _reais(v: Any) -> str:
+    return f"R$ {float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _descrever_cobrancas(lista: list[dict[str, Any]], notas: list[dict[str, Any]] | None = None) -> str:
     partes = []
     for i, c in enumerate(lista, 1):
-        venc = "/".join(reversed((c.get("vencimento") or "").split("-")))
-        valor = f"R$ {float(c.get('valor') or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-        partes.append(f"{i}) vencimento {venc}, {valor}{', VENCIDA' if c.get('vencida') else ''}"
+        partes.append(f"C{i}) vencimento {_data_br(c.get('vencimento'))}, {_reais(c.get('valor'))}"
+                      f"{', VENCIDA' if c.get('vencida') else ''}"
                       + (f", \"{c['descricao']}\"" if c.get("descricao") else ""))
-    return "resultado ok: " + "; ".join(partes)
+    texto = "resultado ok. Cobranças em aberto: " + ("; ".join(partes) if partes else "nenhuma")
+    if notas is None:
+        texto += ". Notas fiscais: indisponível agora"
+    else:
+        texto += ". Notas fiscais emitidas: " + ("; ".join(
+            f"N{i}) nº {n.get('numero_nf') or '?'}, emitida {_data_br(n.get('emissao'))}, {_reais(n.get('valor'))}"
+            for i, n in enumerate(notas, 1)) or "nenhuma")
+    return texto + "."
 
 
 class AgenteAspa:
@@ -469,15 +484,22 @@ class AgenteAspa:
         r = self.cobrancas.buscar_cobrancas(doc, phone)
         if r.get("resultado") != "ok":
             cob.pop("lista", None)
+            cob.pop("notas", None)
             return f"resultado {r.get('resultado', 'falha')}."
         cob["lista"] = r["cobrancas"]
+        cob["notas"] = r.get("notas")
         cob["em"] = time.time()
-        return _descrever_cobrancas(cob["lista"])
+        return _descrever_cobrancas(cob["lista"], cob["notas"])
 
     def _codigos_cobranca(self, ctx: dict[str, Any], pedido: dict[str, Any]) -> list[str] | None:
         """Mensagens com o link e o codigo, direto do Asaas (o modelo nunca escreve codigo). None = falhou."""
-        lista = _cobrancas_validas(ctx) or []
+        lista = _cobrancas_validas(ctx)
         n = int(pedido.get("numero") or 0)
+        if lista is not None and pedido.get("forma") == "nota":
+            notas = (ctx.get("cobranca") or {}).get("notas") or []
+            link = notas[n - 1].get("link_pdf") if 1 <= n <= len(notas) else ""
+            return [link] if link else None
+        lista = lista or []
         if not (1 <= n <= len(lista)) or pedido.get("forma") not in ("boleto", "pix"):
             return None
         c = lista[n - 1]
@@ -591,7 +613,7 @@ class AgenteAspa:
                 textos = [MENSAGEM_COBRANCA_FALHA]
                 decisao["destino"] = "financeiro"
                 decisao["resumo_para_equipe"] = (decisao.get("resumo_para_equipe") or "") + (
-                    " Cliente pediu reenvio de boleto/Pix e o agente não conseguiu puxar o código no Asaas.").strip()
+                    " Cliente pediu reenvio de boleto/Pix/nota fiscal e o agente não conseguiu puxar no Asaas.").strip()
 
         ctx["historico"].append({"de": "cliente", "texto": texto_hist})
         for t in textos:
