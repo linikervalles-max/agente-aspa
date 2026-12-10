@@ -416,7 +416,7 @@ def texto_convite_avaliacao(unidade: str) -> str:
              "de confiança.\n\nÉ rapidinho, menos de um minuto: toque no link abaixo (ou aponte a câmera de outro "
              "celular para o QR Code), escolha as estrelas e conte em poucas palavras como foi o atendimento.\n\n"
              + LINKS_AVALIACAO[unidade])
-    if os.environ.get("AGENTE_DESCONTO_AVALIACAO") == "1":
+    if os.environ.get("AGENTE_DESCONTO_AVALIACAO", "1") == "1":  # decidido por Dé em 10/12; 0 desliga
         texto += "\n\nDepois, se quiser, manda o print aqui que a gente te dá R$ 25 de desconto na próxima diária."
     return texto
 

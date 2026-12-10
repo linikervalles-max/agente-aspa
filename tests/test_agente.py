@@ -350,4 +350,4 @@ def test_convite_de_avaliacao_com_qr_code():
     out = AgenteAspa(cliente=cli, documento="doc").processar(c)
     msgs = out["messages"]
     assert msgs[0]["attachment"] == "https://agente.exemplo/arte/arte-avaliacao-contagem.png"
-    assert "writereview?placeid=ChIJreqau62" in msgs[0]["text"] and "desconto" not in msgs[0]["text"]
+    assert "writereview?placeid=ChIJreqau62" in msgs[0]["text"] and "R$ 25 de desconto" in msgs[0]["text"]
