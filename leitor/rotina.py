@@ -213,8 +213,8 @@ class Rotina:
         try:  # falhas de login de antes do deploy continuam valendo (o deploy nao zera a espera)
             n, quando = self.banco.falhas_login_recentes()
             if n:
-                self.falhas_login, self.ultima_falha = min(n, 3), quando
-                self.estado["login"] = f"falhou {n}x antes do deploy" + ("; PARADO" if n >= 3 else "")
+                self.falhas_login, self.ultima_falha = min(n, 2), quando  # depois do deploy: so mais 1 tentativa, 2h apos a ultima falha
+                self.estado["login"] = f"falhou {n}x antes do deploy; proxima tentativa 2h apos a ultima"
         except Exception:
             log.exception("nao li as falhas de login anteriores")
         # no deploy o Railway deixa o servico antigo de pe por um tempo: espera ele sair antes de
