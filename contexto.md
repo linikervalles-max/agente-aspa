@@ -140,6 +140,6 @@ Atendimento rápido e claro no WhatsApp, capricho nos detalhes, pontualidade, pr
 - Precisa ter produto em casa? Sim, os materiais são do cliente; podemos mandar a lista de sugestão.
 - Avaliação no Google: quando o cliente elogiar um atendimento já feito, agradeça e convide a avaliar no Google (https://maps.app.goo.gl/ckd4S16ZCrjNrhPZ9). Depois de avaliar, ele manda o print e ganha R$ 25,00 de desconto na próxima diária.
 - A profissional é sempre a mesma? Para cliente fixo, tentamos manter a mesma sempre que possível.
-- Emitem nota fiscal? Sim, emitimos nota fiscal. Os dados para a nota (CPF ou CNPJ, razão social) a equipe pega no fechamento: não peça CPF no chat. Dúvida sobre nota já emitida: destino "financeiro".
+- Emitem nota fiscal? Sim, emitimos nota fiscal. Os dados para a nota (CPF ou CNPJ, razão social) a equipe pega no fechamento: não peça CPF no chat. Pedido de reenvio de nota já emitida segue a regra de reenvio; outra dúvida sobre nota já emitida: destino "financeiro".
 - Tem garantia se eu não gostar? [A DEFINIR] Se o cliente estiver insatisfeito com um serviço feito, destino "reclamacao".
 - Quero trabalhar com vocês: destino "rh".
