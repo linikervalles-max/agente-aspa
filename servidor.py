@@ -21,6 +21,7 @@ import logging
 import os
 import threading
 import time
+from pathlib import Path
 from collections import deque
 
 import base64
@@ -297,6 +298,25 @@ def historico_exemplo(request: Request) -> dict:
     return _ULTIMO_HISTORICO or {"aviso": "nenhum historico recebido desde o ultimo deploy"}
 
 
+def _url_publica(request: Request) -> str:
+    if os.environ.get("AGENTE_URL_PUBLICA"):
+        return os.environ["AGENTE_URL_PUBLICA"].rstrip("/")
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    return f"https://{host}" if host else ""
+
+
+_ARTES = {"arte-avaliacao-contagem.png", "arte-avaliacao-bh-centro-sul.png"}
+
+
+@app.get("/arte/{nome}")
+def arte(nome: str):
+    """Imagens publicas que o agente envia (QR Code de avaliacao)."""
+    from fastapi.responses import FileResponse
+    if nome not in _ARTES:
+        raise HTTPException(status_code=404, detail="nao encontrado")
+    return FileResponse(Path(__file__).with_name("static") / nome, media_type="image/png")
+
+
 @app.get("/diagnostico")
 def diagnostico() -> dict:
     return {"modo": MODO, "token_configurado": bool(TOKEN), "asaas": asaas.diagnostico(),
@@ -328,6 +348,7 @@ async def aspa(request: Request) -> dict:
     if not isinstance(corpo.get("message"), dict):
         corpo["message"] = {"type": "text", "text": str(corpo.get("message") or "")}
     corpo["phone"], corpo["_telefone_veio_de"] = _telefone_do_corpo(corpo)
+    corpo["_url_base"] = _url_publica(request)
     if request.query_params.get("publico") == "prestadora":  # fluxo das profissionais no Aspa
         corpo["_publico"] = "prestadora"
     _registrar(request, 200, f"ok, modo {MODO}", corpo)

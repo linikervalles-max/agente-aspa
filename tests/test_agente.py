@@ -339,3 +339,15 @@ def test_webhook_de_historico_guarda_formato_sem_conteudo():
     assert r.status_code == 200
     diag = json.dumps(c.get("/diagnostico").json(), ensure_ascii=False)
     assert "segredo" not in diag and "lista com 1 itens" in diag
+
+
+def test_convite_de_avaliacao_com_qr_code():
+    cli = ClienteFalso([decisao(["[CONVITE_AVALIACAO]"])])
+    c = corpo("adorei a faxina!")
+    c["_url_base"] = "https://agente.exemplo"
+    c["context"] = {"v": 1, "phone": "5531999990000", "historico": [{"de": "cliente", "texto": "oi"}],
+                    "pedido": {"cidade": "Contagem"}, "ultima_em": __import__("time").time()}
+    out = AgenteAspa(cliente=cli, documento="doc").processar(c)
+    msgs = out["messages"]
+    assert msgs[0]["attachment"] == "https://agente.exemplo/arte/arte-avaliacao-contagem.png"
+    assert "writereview?placeid=ChIJreqau62" in msgs[0]["text"] and "desconto" not in msgs[0]["text"]

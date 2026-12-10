@@ -392,6 +392,35 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
     return msgs
 
 
+CONVITE_AVALIACAO = "[CONVITE_AVALIACAO]"
+LINKS_AVALIACAO = {
+    "Contagem": "https://search.google.com/local/writereview?placeid=ChIJreqau62_pgARAVvZLBTkEpc",
+    "BH Centro-Sul": "https://search.google.com/local/writereview?placeid=ChIJmwqcvAmDUogR1vF9RAO_v8s",
+}
+ARTES_AVALIACAO = {"Contagem": "arte-avaliacao-contagem.png", "BH Centro-Sul": "arte-avaliacao-bh-centro-sul.png"}
+
+
+def _unidade_do_cliente(ctx: dict[str, Any]) -> str:
+    area = ctx.get("area") or {}
+    pedido = ctx.get("pedido") or {}
+    texto = " ".join(str(x) for x in (area.get("unidade"), area.get("cidade"), pedido.get("unidade"), pedido.get("cidade")) if x)
+    if "contagem" in texto.lower():
+        return "Contagem"
+    if "belo horizonte" in texto.lower() or "bh" in texto.lower():
+        return "BH Centro-Sul"
+    return "Contagem"
+
+
+def texto_convite_avaliacao(unidade: str) -> str:
+    texto = ("Que bom que gostou! Sua avaliação no Google ajuda muito a gente e quem está procurando uma limpeza "
+             "de confiança.\n\nÉ rapidinho, menos de um minuto: toque no link abaixo (ou aponte a câmera de outro "
+             "celular para o QR Code), escolha as estrelas e conte em poucas palavras como foi o atendimento.\n\n"
+             + LINKS_AVALIACAO[unidade])
+    if os.environ.get("AGENTE_DESCONTO_AVALIACAO") == "1":
+        texto += "\n\nDepois, se quiser, manda o print aqui que a gente te dá R$ 25 de desconto na próxima diária."
+    return texto
+
+
 _ABERTURA_ROBO = re.compile(
     r"^(perfeito|entendi|ótimo|otimo|que bom|certo|claro|com certeza|combinado|show|prontinho|beleza|maravilha)"
     r"(,\s*[\wÀ-ú]+)?\s*[!.,]+\s+", re.IGNORECASE)
@@ -673,6 +702,15 @@ class AgenteAspa:
                 decisao["resumo_para_equipe"] = (decisao.get("resumo_para_equipe") or "") + (
                     " Cliente pediu reenvio de boleto/Pix/nota fiscal e o agente não conseguiu puxar no Asaas.").strip()
 
+        anexos: dict[int, tuple[str, str]] = {}
+        for i, t in enumerate(textos):
+            if CONVITE_AVALIACAO in t:
+                unidade = _unidade_do_cliente(ctx)
+                textos[i] = texto_convite_avaliacao(unidade)
+                base = (corpo.get("_url_base") or os.environ.get("AGENTE_URL_PUBLICA", "")).rstrip("/")
+                if base:
+                    anexos[i] = (f"{base}/arte/{ARTES_AVALIACAO[unidade]}", "avaliacao-maria-brasileira.png")
+
         ctx["historico"].append({"de": "cliente", "texto": texto_hist})
         for t in textos:
             ctx["historico"].append({"de": "agente", "texto": t})
@@ -682,7 +720,13 @@ class AgenteAspa:
         if (ctx["pedido"].get("nome") or "").strip():
             ctx["cliente_nome"] = ctx["pedido"]["nome"].strip()
 
-        saida: dict[str, Any] = {"context": ctx, "messages": [{"text": t} for t in textos]}
+        mensagens_saida: list[dict[str, Any]] = []
+        for i, t in enumerate(textos):
+            if i in anexos:  # imagem do QR Code com o convite como legenda
+                mensagens_saida.append({"text": t, "attachment": anexos[i][0], "filename": anexos[i][1]})
+            else:
+                mensagens_saida.append({"text": t})
+        saida: dict[str, Any] = {"context": ctx, "messages": mensagens_saida}
         destino = decisao.get("destino", "continuar")
         if destino == "continuar" and PROMESSA_DE_RETORNO.search(" ".join(textos)):
             # O agente nao consegue mandar mensagem sozinho depois: quem promete retorno tem de passar para a equipe.
