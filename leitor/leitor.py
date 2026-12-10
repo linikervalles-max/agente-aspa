@@ -94,13 +94,18 @@ class _Pagina(BaseHTTPRequestHandler):
             linhas += [f"- {e}" for e in _ULTIMO.get("eventos") or []]
             linhas += ["", "BLOQUEADAS"] + [f"- {b.get('tela')} {b.get('metodo')} {b.get('caminho', '')[:80]}"
                                             for b in _ULTIMO.get("bloqueadas") or []]
-            linhas += ["", "ENDPOINTS NO CODIGO DO SITE"] + list(_ULTIMO.get("endpoints") or [])
-            linhas += ["", "RESPOSTAS DA API (campos)"]
-            for r in _ULTIMO.get("respostas") or []:
-                if "i18n" in r.get("caminho", ""):
+            respostas = [r for r in _ULTIMO.get("respostas") or [] if "i18n" not in r.get("caminho", "")]
+            respostas.sort(key=lambda r: r.get("tela") != "api-direta")  # amostras diretas primeiro
+            vistos: set[str] = set()
+            linhas += ["", "RESPOSTAS DA API (campos; [api-direta] primeiro)"]
+            for r in respostas:
+                chave = f"{r.get('metodo')} {r.get('caminho')}"
+                if chave in vistos or r.get("forma") == "omitida":
                     continue
-                linhas.append(f"\n[{r.get('tela')}] {r.get('metodo')} {r.get('caminho')} -> {r.get('status')}")
+                vistos.add(chave)
+                linhas.append(f"\n[{r.get('tela')}] {chave} -> {r.get('status')}")
                 linhas.append(json.dumps(r.get("forma"), ensure_ascii=False, default=str))
+            linhas += ["", "ENDPOINTS NO CODIGO DO SITE"] + list(_ULTIMO.get("endpoints") or [])
             corpo = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
                      "<pre style='white-space:pre-wrap;font-size:12px'>" + _html.escape("\n".join(linhas)) + "</pre>").encode()
             self._enviar(200, corpo, "text/html; charset=utf-8")

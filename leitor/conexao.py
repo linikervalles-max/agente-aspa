@@ -50,6 +50,7 @@ class Conexao:
         self.em_login = False
         self._auth = ""
         self._api_base = ""
+        self._ids: dict[str, Any] = {}
         self.reg = Registro()
         self.browser = self.contexto = self.pagina = None
 
@@ -77,7 +78,18 @@ class Conexao:
                 self.reg.respostas.append({"tela": "login", "metodo": resp.request.method,
                                            "caminho": caminho_mascarado(resp.url), "status": resp.status, "forma": "omitida"})
                 return
+            if "order_services?" in resp.url:
+                from urllib.parse import parse_qs as _pq, urlsplit as _us
+                q = _pq(_us(resp.url).query)
+                self.reg.eventos.append(f"aba {self.reg.tela}: filter[status]={q.get('filter[status]')} "
+                                        f"sort={q.get('sort')} page[size]={q.get('page[size]')}")
             corpo = resp.json()
+            if "order_services" in resp.url and isinstance(corpo, dict):
+                for os_ in (corpo.get("order_services") or [])[:1]:  # so ids, em memoria, para as amostras
+                    self._ids.setdefault("cliente", (os_.get("client") or {}).get("id"))
+                    self._ids.setdefault("endereco", os_.get("address_id"))
+                    for p in os_.get("providers") or []:
+                        self._ids.setdefault("profissional", p.get("provider_id"))
             self.reg.respostas.append({"tela": self.reg.tela, "metodo": resp.request.method,
                                        "caminho": caminho_mascarado(resp.url), "status": resp.status, "forma": forma(corpo)})
         except Exception as e:  # corpo nao-JSON, resposta ja descartada etc.
@@ -275,11 +287,20 @@ def descobrir(conexao: Conexao) -> Registro:
             continue
         if re.search(r"/(providers|clients|provider_absence|weekly_schedule|schedules|zones)$", ep):
             amostras.append((ep, {"page[size]": "5", "page[number]": "1"}))
-    for caminho, params in amostras[:12]:
+    ids = {k: v for k, v in c._ids.items() if v}
+    if ids.get("profissional"):
+        pid = ids["profissional"]
+        amostras += [(f"api/business_unit/providers/{pid}", {}), (f"api/business_unit/providers/availabilities/{pid}", {})]
+    if ids.get("cliente"):
+        cid = ids["cliente"]
+        amostras += [(f"api/business_unit/clients/{cid}", {}), (f"api/business_unit/clients/{cid}/addresses", {}),
+                     ("api/business_unit/clients", {"filter[phone]": "0", "page[size]": "1"})]
+    for caminho, params in amostras[:16]:
         c.reg.tela = "api-direta"
         try:
             status, corpo = api_get(c, caminho, params)
-            c.reg.respostas.append({"tela": "api-direta", "metodo": "GET", "caminho": "/" + caminho + "?" + "&".join(sorted(params)),
+            c.reg.respostas.append({"tela": "api-direta", "metodo": "GET",
+                                    "caminho": caminho_mascarado("https://x/" + caminho) + ("?" + "&".join(sorted(params)) if params else ""),
                                     "status": status, "forma": forma(corpo)})
         except Exception as e:
             c.reg.eventos.append(f"falhou: api {caminho}: {type(e).__name__}")
