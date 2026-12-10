@@ -1,0 +1,212 @@
+"""Navegador automatico do Conexao, SO LEITURA.
+
+Travas (todas ao mesmo tempo):
+1. Toda requisicao que nao seja GET/HEAD/OPTIONS e cancelada antes de sair do navegador,
+   exceto o POST do login enquanto o login acontece (forma.pode_passar).
+2. Service workers bloqueados (nao escapam da trava 1).
+3. So visita as telas listadas aqui; nunca clica em Salvar, Ganhei, Perdi, Excluir etc.
+4. Login e senha vem de CONEXAO_USUARIO e CONEXAO_SENHA (variaveis do Railway). Nunca
+   aparecem em log, banco ou resposta.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from forma import caminho_mascarado, forma, pode_passar
+
+log = logging.getLogger("leitor.conexao")
+
+SITE = os.environ.get("CONEXAO_SITE", "https://unidades.conexaomaria.com.br").rstrip("/")
+API = re.compile(os.environ.get("CONEXAO_API_PADRAO", r"conexaomaria\.com\.br"), re.I)
+PROIBIDO = re.compile(r"salvar|excluir|apagar|remover|ganhei|perdi|enviar|confirmar|cancelar atendimento|finalizar", re.I)
+
+
+class LoginFalhou(RuntimeError):
+    pass
+
+
+@dataclass
+class Registro:
+    """O que a descoberta guarda: so formato, sem valores."""
+    respostas: list[dict[str, Any]] = field(default_factory=list)
+    bloqueadas: list[dict[str, Any]] = field(default_factory=list)
+    eventos: list[str] = field(default_factory=list)
+    tela: str = ""
+
+
+class Conexao:
+    def __init__(self, pw: Any, executavel: str | None = None, canal: str | None = None):
+        self.pw = pw
+        self.executavel = executavel or os.environ.get("CONEXAO_CHROME") or None
+        self.canal = canal
+        self.em_login = False
+        self.reg = Registro()
+        self.browser = self.contexto = self.pagina = None
+
+    # ------------------------------------------------------------------ trava
+    def _rota(self, route: Any) -> None:
+        req = route.request
+        if pode_passar(req.method, req.url, self.em_login):
+            route.continue_()
+            return
+        self.reg.bloqueadas.append({"tela": self.reg.tela, "metodo": req.method, "caminho": caminho_mascarado(req.url)})
+        log.warning("BLOQUEADA %s %s", req.method, caminho_mascarado(req.url))
+        route.abort("blockedbyclient")
+
+    def _resposta(self, resp: Any) -> None:
+        try:
+            if not API.search(resp.url) or "json" not in (resp.headers.get("content-type") or ""):
+                return
+            if self.em_login:  # resposta do login pode trazer token: nao guarda nem o formato
+                self.reg.respostas.append({"tela": "login", "metodo": resp.request.method,
+                                           "caminho": caminho_mascarado(resp.url), "status": resp.status, "forma": "omitida"})
+                return
+            corpo = resp.json()
+            self.reg.respostas.append({"tela": self.reg.tela, "metodo": resp.request.method,
+                                       "caminho": caminho_mascarado(resp.url), "status": resp.status, "forma": forma(corpo)})
+        except Exception as e:  # corpo nao-JSON, resposta ja descartada etc.
+            log.debug("resposta ignorada: %s", e)
+
+    # ------------------------------------------------------------------ ciclo
+    def abrir(self) -> None:
+        opcoes: dict[str, Any] = {"headless": True}
+        if self.executavel:
+            opcoes["executable_path"] = self.executavel
+        if self.canal:
+            opcoes["channel"] = self.canal
+        self.browser = self.pw.chromium.launch(**opcoes)
+        self.contexto = self.browser.new_context(service_workers="block", locale="pt-BR",
+                                                 timezone_id="America/Sao_Paulo", viewport={"width": 1366, "height": 900})
+        self.contexto.route("**/*", self._rota)
+        self.pagina = self.contexto.new_page()
+        self.pagina.on("response", self._resposta)
+        self.pagina.on("dialog", lambda d: d.dismiss())  # nunca confirma nada
+
+    def fechar(self) -> None:
+        try:
+            if self.browser:
+                self.browser.close()
+        except Exception:
+            pass
+
+    def entrar(self) -> None:
+        usuario = os.environ.get("CONEXAO_USUARIO", "")
+        senha = os.environ.get("CONEXAO_SENHA", "")
+        if not usuario or not senha:
+            raise LoginFalhou("faltam CONEXAO_USUARIO/CONEXAO_SENHA")
+        p = self.pagina
+        self.reg.tela = "login"
+        p.goto(SITE + "/", wait_until="domcontentloaded", timeout=45000)
+        campo_senha = p.locator("input[type=password]").first
+        campo_senha.wait_for(state="visible", timeout=30000)
+        if p.locator("iframe[src*=captcha], iframe[src*=recaptcha], .g-recaptcha, .h-captcha").count():
+            raise LoginFalhou("captcha na tela de login")
+        campo_usuario = p.locator("input[type=email], input[name*=mail i], input[name*=login i], "
+                                  "input[name*=usuario i], input[type=text]").first
+        self.em_login = True
+        try:
+            campo_usuario.fill(usuario)
+            campo_senha.fill(senha)
+            campo_senha.press("Enter")
+            # espera o campo de senha sumir (entrou) ou dar erro
+            try:
+                campo_senha.wait_for(state="detached", timeout=30000)
+            except Exception:
+                if p.locator("input[type=password]").count():
+                    raise LoginFalhou("o login nao passou (usuario/senha ou codigo)")
+            p.wait_for_load_state("networkidle", timeout=30000)
+        finally:
+            self.em_login = False
+        self.reg.eventos.append("login ok")
+
+    # ------------------------------------------------------------------ navegacao segura
+    def ir(self, rota: str, tela: str) -> None:
+        self.reg.tela = tela
+        self.pagina.goto(f"{SITE}/#/{rota.lstrip('/')}", wait_until="domcontentloaded", timeout=45000)
+        self._calma()
+
+    def clicar_texto(self, texto: str, tela: str) -> bool:
+        """Clica em aba/botao pelo texto exato. Recusa qualquer texto de acao."""
+        if PROIBIDO.search(texto):
+            raise ValueError(f"texto de acao proibido: {texto}")
+        self.reg.tela = tela
+        alvo = self.pagina.get_by_text(texto, exact=True).first
+        if not alvo.count():
+            self.reg.eventos.append(f"nao achei '{texto}' em {tela}")
+            return False
+        alvo.click(timeout=15000)
+        self._calma()
+        return True
+
+    def abrir_primeira_linha(self, tela: str) -> bool:
+        """Abre o primeiro item de uma lista (para ver a ficha). Clica no nome, nunca em botao."""
+        self.reg.tela = tela
+        p = self.pagina
+        linhas = p.locator("table tbody tr")
+        if not linhas.count():
+            linhas = p.locator("[role=row]:not(:has([role=columnheader]))")
+        if not linhas.count():
+            self.reg.eventos.append(f"lista vazia em {tela}")
+            return False
+        linha = linhas.first
+        alvo = linha.locator("a").first if linha.locator("a").count() else linha.locator("td, [role=cell]").nth(1)
+        alvo.click(timeout=15000)
+        self._calma()
+        return True
+
+    def fechar_modal(self) -> None:
+        self.pagina.keyboard.press("Escape")
+        time.sleep(1)
+
+    def _calma(self) -> None:
+        try:
+            self.pagina.wait_for_load_state("networkidle", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(1.5)
+
+
+def descobrir(conexao: Conexao) -> Registro:
+    """Passa pelas telas que o leitor vai usar e anota o formato das respostas da API."""
+    c = conexao
+    c.entrar()
+    passos = [
+        ("ir", "atendimentos", "atendimentos"),
+        ("clicar", "PROGRAMADOS", "atendimentos/programados"),
+        ("clicar", "PREVISTOS", "atendimentos/previstos"),
+        ("clicar", "PENDENTES", "atendimentos/pendentes"),
+        ("ir", "prestadores", "profissionais"),
+        ("linha", "", "profissional/ficha"),
+        ("clicar", "DISPONIBILIDADE", "profissional/disponibilidade"),
+        ("esc", "", ""),
+        ("ir", "clientes", "clientes"),
+        ("linha", "", "cliente/ficha"),
+        ("clicar", "LOCAIS DE ATENDIMENTO", "cliente/locais"),
+    ]
+    for tipo, alvo, tela in passos:
+        try:
+            if tipo == "ir":
+                c.ir(alvo, tela)
+            elif tipo == "clicar":
+                c.clicar_texto(alvo, tela)
+            elif tipo == "linha":
+                c.abrir_primeira_linha(tela)
+            elif tipo == "esc":
+                c.fechar_modal()
+            c.reg.eventos.append(f"ok: {tela or tipo} (url {caminho_mascarado(c.pagina.url.replace('#/', ''))})")
+        except Exception as e:
+            c.reg.eventos.append(f"falhou: {tela or tipo}: {type(e).__name__}")
+            log.warning("passo %s falhou: %s", tela, e)
+    return c.reg
+
+
+def resumo_json(reg: Registro) -> str:
+    return json.dumps({"eventos": reg.eventos, "bloqueadas": reg.bloqueadas, "respostas": reg.respostas},
+                      ensure_ascii=False, default=str)

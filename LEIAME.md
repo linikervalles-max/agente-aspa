@@ -95,3 +95,18 @@ Painel: `/conversas` no navegador, com a senha da variável `PAINEL_SENHA`.
 
 ## Áudio (transcrição)
 Desligado sem chave. No Railway: `TRANSCRICAO_CHAVE` (Groq `gsk_...` ou OpenAI `sk-...`) e, se for OpenAI, `TRANSCRICAO_PROVEDOR=openai`. Groq usa whisper-large-v3-turbo; OpenAI usa gpt-4o-mini-transcribe. Se a transcrição falhar, o agente pede para o cliente escrever.
+
+## Leitor do Conexão (pasta `leitor/`, serviço separado)
+
+Lê o Conexão **só para consulta**, com travas: toda requisição que não seja GET é cancelada
+no próprio navegador (só o POST do login passa, durante o login), service workers bloqueados,
+lista fechada de telas e textos de ação (Salvar, Excluir, Ganhei...) recusados.
+
+Fase 1 (atual): **modo descoberta**. Entra, passa por Atendimentos (Programados, Previstos,
+Pendentes), Profissionais (ficha + Disponibilidade) e Clientes (ficha + Locais de atendimento)
+e grava no Postgres (`conexao_descoberta`) só o FORMATO das respostas da API, sem valores.
+
+No Railway: novo serviço a partir deste repositório, branch `leitor-conexao`, Root Directory
+`leitor` (usa o Dockerfile da pasta). Variáveis: `CONEXAO_USUARIO`, `CONEXAO_SENHA`,
+`DATABASE_URL` (referência ao Postgres) e `PAINEL_SENHA`. Gere um domínio público e abra
+`/descoberta` (qualquer usuário + PAINEL_SENHA) para ver o resultado.
