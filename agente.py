@@ -26,6 +26,7 @@ import uuid
 import anthropic
 
 import asaas
+import conexao_db
 import registro
 from area import achar_cep, verificar_cep
 
@@ -79,7 +80,8 @@ ARQUIVO_CONTEXTO = Path(os.environ.get("AGENTE_CONTEXTO", PASTA / "contexto.md")
 ESQUEMA_DECISAO: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["mensagens", "destino", "resumo_para_equipe", "pedido", "consulta_mapa", "consulta_cobranca"],
+    "required": ["mensagens", "destino", "resumo_para_equipe", "pedido", "consulta_mapa", "consulta_cobranca",
+                 "consulta_agenda"],
     "properties": {
         "mensagens": {
             "type": "array",
@@ -121,6 +123,20 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "cpf_cnpj": {"type": "string"},
                 "numero": {"type": "integer", "description": "Número na lista (1, 2, 3...): da cobrança para boleto/pix, da nota para nota; 0 se não for enviar."},
                 "forma": {"type": "string", "enum": ["", "boleto", "pix", "nota"]},
+            },
+        },
+        "consulta_agenda": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["data", "turnos", "precisa_passar"],
+            "description": "Pré-checagem de vaga ANTES de responder, quando o cliente quer saber se tem disponibilidade "
+                           "num dia (ou já disse o dia que quer). data vazia = não precisa. Só quando o estado diz "
+                           "\"Consulta de vagas LIGADA\".",
+            "properties": {
+                "data": {"type": "string", "description": "AAAA-MM-DD, ou vazio"},
+                "turnos": {"type": "array", "items": {"type": "string", "enum": ["manha", "tarde", "noite"]},
+                           "description": "Diária de 8h ou 6h = manha e tarde. 4h = o turno que o cliente quer (sem preferência: manha)."},
+                "precisa_passar": {"type": "boolean", "description": "true se o serviço inclui passar roupa"},
             },
         },
         "pedido": {
@@ -228,6 +244,11 @@ Reenvio de boleto, Pix ou nota fiscal (JÁ EMITIDOS; o cliente pede "manda o bol
 - Sem cobrança em aberto (e o cliente queria boleto/Pix): diga que não achou cobrança em aberto e pergunte se pode ajudar em outra coisa (sem transferir, a não ser que ele insista: "financeiro").
 - Isto é diferente da chave Pix fixa do documento, que é para quem acabou de fechar um serviço sem cobrança emitida.
 
+Nosso sistema de agenda e cadastro (quando o estado traz "Cadastro deste telefone" ou "Consulta de vagas LIGADA"):
+- Cliente já cadastrado: use o nome e os locais para NÃO pedir de novo o que já temos. Antes de usar um endereço, confirme de forma parcial, ex.: "É no mesmo endereço, na Rua X, no Sion?". Nunca leia número, complemento ou o endereço inteiro do cadastro, e não diga que puxou do sistema. Se o cliente disser que mudou, peça o novo normalmente. Se houver mais de um cadastro ou local, pergunte qual.
+- Atendimentos marcados: pode confirmar data, turno e horário quando o cliente perguntar ("Tá marcado pra quinta, 11/12, de manhã"). Nunca diga nome, telefone ou qualquer dado da profissional. PAGAMENTO PENDENTE: confirme o horário e, se o cliente falar de pagamento, siga as regras de pagamento (destino "financeiro" para cobrança já emitida). Remarcar ou cancelar continua com destino "alteracao_data" ou "cancelamento".
+- Vaga: quando o cliente quer um dia, use consulta_agenda (data e turnos). O resultado vem em "Vaga para...": "HÁ" = diga que tem disponibilidade nesse dia e que a gente confirma a profissional ao fechar (nunca diga que já está reservado); "NÃO há" = ofereça outro dia ou turno; "não dá pra afirmar" = não diga que tem nem que não tem, siga coletando e avise no resumo_para_equipe. Antecedência mínima e regras de mesmo dia do documento continuam valendo.
+
 Quando transferir (destino diferente de "continuar"):
 - Reclamação, cliente irritado, dano, atraso ou profissional que não foi: "reclamacao", na hora. Reconheça em uma frase, sem se desculpar repetidamente, e não tente resolver sozinho.
 - Cancelar ou estorno: "cancelamento". Remarcar, trocar data ou horário: "alteracao_data".
@@ -323,7 +344,7 @@ def _conteudo_do_cliente(message: dict[str, Any]) -> tuple[list[dict[str, Any]],
 
 def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                       paralelas: list[str] | None = None, tempo: str = "", mapa: str = "",
-                      cobranca: str = "") -> list[dict[str, Any]]:
+                      cobranca: str = "", conexao: str = "", agenda: str = "") -> list[dict[str, Any]]:
     """Historico em texto + mensagem atual (com imagem, se houver).
 
     paralelas: mensagens que o cliente mandou logo antes desta e que ainda estao sendo
@@ -390,6 +411,12 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                 lista, (ctx.get("cobranca") or {}).get("notas"))
     else:
         estado += "\nReenvio de cobrança DESLIGADO: boleto ou Pix de cobrança já emitida vai para destino \"financeiro\"."
+    if conexao:
+        estado += "\nConsulta de vagas LIGADA. " + conexao
+    else:
+        estado += "\nConsulta de vagas DESLIGADA: deixe consulta_agenda.data vazia."
+    if agenda:
+        estado += "\nResultado da consulta de vaga (já consultado agora; responda com isso, sem pedir de novo): " + agenda
     if ctx.get("area"):
         estado += "\nÁrea conferida pelo CEP: " + json.dumps(ctx["area"], ensure_ascii=False, sort_keys=True)
     atual = [*blocos_atuais, {"type": "text", "text": estado}]
@@ -515,7 +542,7 @@ def _descrever_cobrancas(lista: list[dict[str, Any]], notas: list[dict[str, Any]
 class AgenteAspa:
     def __init__(self, cliente: Any | None = None, documento: str | None = None,
                  verificar_area: Any | None = None, clima: Any | None = None, mapas: Any | None = None,
-                 transcrever: Any | None = None, cobrancas: Any | None = None):
+                 transcrever: Any | None = None, cobrancas: Any | None = None, conexao: Any | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
         self.verificar_area = verificar_area or verificar_cep
         if clima is None and os.environ.get("AGENTE_CLIMA", "1") == "1":
@@ -528,6 +555,7 @@ class AgenteAspa:
             from mapas import consultar as mapas
         self.mapas = mapas
         self.cobrancas = cobrancas or asaas
+        self.conexao = conexao or conexao_db
         self.documento = documento if documento is not None else carregar_documento_contexto()
 
     def _decidir(self, mensagens: list[dict[str, Any]]) -> dict[str, Any]:
@@ -607,6 +635,44 @@ class AgenteAspa:
             log.exception("asaas: falha ao buscar o codigo")
         return None
 
+    def _dados_conexao(self, ctx: dict[str, Any], phone: str, prestadora: bool) -> tuple[dict | None, str]:
+        """Cadastro e agenda deste telefone, lidos da copia do Conexao. ("" = desligado)."""
+        if prestadora:
+            return None, ""
+        try:
+            dados = self.conexao.dados_do_telefone(phone)
+            if dados is None:
+                return None, ""
+            if not dados.get("clientes") and not ctx.get("conexao_leitor"):
+                ctx["conexao_leitor"] = True  # cliente novo do dia: uma consulta pontual por conversa
+                if self.conexao.consultar_leitor(phone):
+                    dados = self.conexao.dados_do_telefone(phone) or dados
+            ctx["_diag_conexao"] = {"cadastro": len(dados.get("clientes") or []),
+                                    "agendamentos": len(dados.get("agendamentos") or []),
+                                    "agenda_fresca": dados.get("agenda_fresca")}
+            return dados, self.conexao.descrever(dados)
+        except Exception:
+            log.exception("conexao: falha ao montar os dados")
+            return None, ""
+
+    def _consultar_vaga(self, ctx: dict[str, Any], dados: dict | None, pedido_ag: dict[str, Any],
+                        pedido: dict[str, Any]) -> str:
+        cli = ((dados or {}).get("clientes") or [{}])[0]
+        locais = cli.get("locais") or []
+        tipo = conexao_db.tipo_cliente(pedido.get("tipo_espaco"), "empresa" if (pedido.get("empresa") or "").strip() else "")
+        if not tipo:
+            tipo = conexao_db.tipo_cliente(cli.get("tipo"), *[l.get("tipo") for l in locais[:1]])
+        perfil = {"tipo": tipo, "aceita_fumante": cli.get("aceita_fumante"), "animais": cli.get("animais"),
+                  "precisa_passar": bool(pedido_ag.get("precisa_passar"))}
+        turnos = [t for t in pedido_ag.get("turnos") or [] if t] or ["manha"]
+        try:
+            r = self.conexao.vagas(pedido_ag["data"], turnos, perfil)
+        except Exception:
+            log.exception("conexao: falha na consulta de vaga")
+            r = {"resultado": "equipe_confirma", "motivo": "falha na consulta"}
+        ctx["_diag_conexao"] = {**(ctx.get("_diag_conexao") or {}), "vaga": r.get("resultado"), "motivo": r.get("motivo")}
+        return self.conexao.descrever_vagas(pedido_ag["data"], turnos, r)
+
     def processar(self, corpo: dict[str, Any]) -> dict[str, Any]:
         saida = self._processar(corpo)
         ctx = saida.get("context") or {}
@@ -672,18 +738,25 @@ class AgenteAspa:
                     "QUEM ESCREVE É UMA PROFISSIONAL DA NOSSA EQUIPE (fluxo das prestadoras), não um cliente. "
                     "Não faça orçamento nem venda. Ajude com rota de ônibus (consulta_mapa) e dúvidas simples; "
                     "pagamento, escala, faltas e demais assuntos dela vão para destino \"prestadora\".")
-            decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo))
+            dados_cx, texto_cx = self._dados_conexao(ctx, phone, corpo.get("_publico") == "prestadora")
+            decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo, conexao=texto_cx))
             consulta = decisao.get("consulta_mapa") or {}
             if consulta.get("tipo") and self.mapas:
                 resultado = self.mapas(consulta, cidade) or "Google Maps indisponível agora: responda sem ele."
-                decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo, resultado))
+                decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo, resultado,
+                                                          conexao=texto_cx))
             pedido_cob = decisao.get("consulta_cobranca") or {}
             if pedido_cob.get("acao"):
                 ctx["_diag_asaas"] = {"modelo_pediu": pedido_cob.get("acao"), "ligado": asaas.ligado()}
             if pedido_cob.get("acao") == "buscar" and asaas.ligado():
                 resultado_cob = self._buscar_cobrancas(ctx, phone, pedido_cob.get("cpf_cnpj") or "")
                 decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo,
-                                                          cobranca=resultado_cob))
+                                                          cobranca=resultado_cob, conexao=texto_cx))
+            pedido_ag = decisao.get("consulta_agenda") or {}
+            if pedido_ag.get("data") and texto_cx:
+                texto_ag = self._consultar_vaga(ctx, dados_cx, pedido_ag, decisao.get("pedido") or ctx["pedido"])
+                decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo,
+                                                          conexao=texto_cx, agenda=texto_ag))
         except Exception:  # qualquer falha: ninguem fica sem resposta
             log.exception("falha ao decidir; transferindo para humano")
             ctx["historico"].append({"de": "cliente", "texto": texto_hist})

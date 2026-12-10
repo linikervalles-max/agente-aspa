@@ -185,6 +185,9 @@ def _processar_em_fila(corpo: dict, diag: dict | None = None) -> dict:
     diag_asaas = meu.pop("_diag_asaas", None)
     if diag is not None and diag_asaas:
         diag["consulta_asaas"] = diag_asaas
+    diag_conexao = meu.pop("_diag_conexao", None)
+    if diag is not None and diag_conexao:
+        diag["consulta_conexao"] = diag_conexao  # so contagens e o resultado da vaga
     if diag is not None and meu.get("_area_nova"):
         area = meu.get("area") or {}
         diag["consulta_cep"] = {"resultado": area.get("resultado"), "cidade": area.get("cidade"),

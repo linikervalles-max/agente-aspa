@@ -1,0 +1,228 @@
+"""Agente lendo a copia do Conexao: vagas, descricao para o modelo e fluxo no agente."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+os.environ["AGENTE_CLIMA"] = "0"
+os.environ.pop("GOOGLE_MAPS_KEY", None)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "leitor"))
+
+import pytest  # noqa: E402
+
+import conexao_db as cx  # noqa: E402
+from agente import AgenteAspa  # noqa: E402
+
+TURNOS = {"1": "Manhã", "2": "Tarde", "3": "Noite"}
+QUINTA = date(2026, 12, 17)
+
+
+def prof(id_, **kw):
+    base = {"id": id_, "ativo": True, "preferencia": "Ambos", "fumante": False, "medo_animais": None,
+            "habilidades": [], "disponibilidade": {"qui": [1, 2]}, "ausencias": []}
+    return {**base, **kw}
+
+
+def test_vaga_basica_e_ocupada():
+    profs = [prof(7)]
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "empresa"}, profs, [], TURNOS)["livres"] == 1
+    agenda = [{"turnos": ["Manhã"], "profissionais": [{"id": 7}]}]
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "empresa"}, profs, agenda, TURNOS)["livres"] == 0
+    # ocupada de manha, livre a tarde
+    assert cx.calcular_vagas(QUINTA, ["tarde"], {"tipo": "empresa"}, profs, agenda, TURNOS)["livres"] == 1
+    # atendimento sem turno = dia todo ocupado
+    agenda2 = [{"turnos": [], "profissionais": [{"id": 7}]}]
+    assert cx.calcular_vagas(QUINTA, ["tarde"], {}, profs, agenda2, TURNOS)["livres"] == 0
+
+
+def test_vaga_respeita_grade_folga_e_perfil():
+    p = prof(7, disponibilidade={"qui": [1]})
+    assert cx.calcular_vagas(QUINTA, ["manha", "tarde"], {}, [p], [], TURNOS)["livres"] == 0  # 8h precisa dos 2
+    folga = prof(8, ausencias=[{"inicio": "2026-12-16", "fim": "2026-12-18", "turno": None}])
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, [folga], [], TURNOS)["livres"] == 0
+    so_casa = prof(9, preferencia="Residencial")
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "empresa"}, [so_casa], [], TURNOS)["livres"] == 0
+    comercial = prof(10, preferencia="Comercial")
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "empresa"}, [comercial], [], TURNOS)["livres"] == 1
+    fumante = prof(11, fumante=True)
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"aceita_fumante": None}, [fumante], [], TURNOS)["livres"] == 0
+    medo = prof(12, medo_animais="cachorro")
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"animais": "1 gato"}, [medo], [], TURNOS)["livres"] == 0
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"precisa_passar": True}, [prof(13)], [], TURNOS)["livres"] == 0
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"precisa_passar": True},
+                             [prof(14, habilidades=["Passadeira"])], [], TURNOS)["livres"] == 1
+    sem_pref = prof(15, preferencia=None)
+    r = cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "empresa"}, [sem_pref], [], TURNOS)
+    assert r == {"livres": 0, "a_conferir": 1}
+    inativa = prof(16, ativo=False)
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, [inativa], [], TURNOS)["livres"] == 0
+
+
+def test_tipo_cliente_e_preferencia():
+    assert cx.tipo_cliente("Escritório") == "empresa" and cx.tipo_cliente("apartamento") == "residencial"
+    assert cx.tipo_cliente("PJ") == "empresa" and cx.tipo_cliente("") == ""
+    assert cx.preferencia("Comercial") == "empresa" and cx.preferencia("Ambos") == "ambos"
+    assert cx.preferencia("Residencial") == "residencial" and cx.preferencia(None) == ""
+
+
+def test_descrever_sem_numero_nem_profissional():
+    dados = {"clientes": [{"nome": "Empresa X", "tipo": "PJ", "locais": [
+        {"id": 70, "endereco": "Rua A", "numero": "10", "complemento": "sala 5", "bairro": "Sion",
+         "cidade": "Belo Horizonte", "tipo": "Comercial", "tamanho_m2": 80}]}],
+        "agendamentos": [{"data": date(2026, 12, 11), "hora": "08:00", "turnos": ["Manhã"], "aba": "pendentes",
+                          "servico": "Diária 8h", "endereco_id": 70}],
+        "agenda_em": datetime.now(timezone.utc), "agenda_fresca": True}
+    t = cx.descrever(dados)
+    assert "Rua A, Sion" in t and "sexta 11/12 Manhã às 08:00" in t and "PAGAMENTO PENDENTE" in t
+    assert "sala 5" not in t and ", 10" not in t and "desatualizada" not in t
+    dados["agenda_fresca"] = False
+    assert "desatualizada" in cx.descrever(dados)
+    assert "cliente novo" in cx.descrever({"clientes": [], "agendamentos": [], "agenda_fresca": True})
+
+
+# ---------------------------------------------------------------- no agente
+PEDIDO = {"nome": "", "unidade": "", "servico": "", "tipo_espaco": "escritório", "bairro": "", "cidade": "",
+          "tamanho": "", "data_desejada": "", "empresa": "", "fotos_recebidas": 0, "endereco": ""}
+
+
+def dec(msgs, data=""):
+    return {"mensagens": msgs, "destino": "continuar", "resumo_para_equipe": "", "pedido": PEDIDO,
+            "consulta_mapa": {"tipo": "", "origem": "", "destino": ""},
+            "consulta_cobranca": {"acao": "", "cpf_cnpj": "", "numero": 0, "forma": ""},
+            "consulta_agenda": {"data": data, "turnos": ["manha", "tarde"] if data else [], "precisa_passar": False}}
+
+
+class Modelo:
+    def __init__(self, decisoes):
+        self.decisoes, self.chamadas = list(decisoes), []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **kw):
+        self.chamadas.append(kw)
+        return SimpleNamespace(stop_reason="end_turn",
+                               content=[SimpleNamespace(type="text", text=json.dumps(self.decisoes.pop(0)))])
+
+
+class ConexaoFalsa:
+    tipo_cliente = staticmethod(cx.tipo_cliente)
+
+    def __init__(self, clientes=None, achar_no_leitor=False):
+        self.clientes = clientes if clientes is not None else []
+        self.achar = achar_no_leitor
+        self.pedidos_leitor, self.vagas_pedidas = [], []
+
+    def dados_do_telefone(self, phone):
+        return {"clientes": self.clientes, "agendamentos": [], "agenda_fresca": True, "agenda_em": None}
+
+    def consultar_leitor(self, phone):
+        self.pedidos_leitor.append(phone)
+        if self.achar:
+            self.clientes = [{"nome": "Empresa X", "tipo": "PJ", "locais": []}]
+        return self.achar
+
+    def descrever(self, dados):
+        return cx.descrever(dados)
+
+    def vagas(self, data, turnos, perfil):
+        self.vagas_pedidas.append((data, turnos, perfil))
+        return {"resultado": "ha_vaga", "motivo": ""}
+
+    def descrever_vagas(self, data, turnos, r):
+        return cx.descrever_vagas(data, turnos, r)
+
+
+def _estado(chamada):
+    return chamada["messages"][-1]["content"][-1]["text"]
+
+
+def test_agente_consulta_vaga_e_responde_de_novo():
+    modelo = Modelo([dec(["..."], data="2026-12-17"), dec(["Quinta tem sim. Fecho pra você?"])])
+    cxf = ConexaoFalsa(clientes=[{"nome": "Empresa X", "tipo": "PJ", "aceita_fumante": False,
+                                  "locais": [{"id": 1, "endereco": "Rua A", "bairro": "Sion"}]}])
+    ag = AgenteAspa(cliente=modelo, documento="doc", verificar_area=lambda c: {}, conexao=cxf)
+    saida = ag.processar({"phone": "5531999990000", "message": {"type": "text", "text": "tem vaga quinta?"}})
+    assert saida["messages"][0]["text"].startswith("Quinta tem sim")
+    assert cxf.vagas_pedidas[0][0] == "2026-12-17"
+    assert cxf.vagas_pedidas[0][2]["tipo"] == "empresa" and cxf.vagas_pedidas[0][2]["aceita_fumante"] is False
+    assert "Rua A, Sion" in _estado(modelo.chamadas[0]) and "Consulta de vagas LIGADA" in _estado(modelo.chamadas[0])
+    assert "HÁ profissional" in _estado(modelo.chamadas[1])
+    assert cxf.pedidos_leitor == []  # ja estava no cadastro
+
+
+def test_cliente_novo_pede_ao_leitor_uma_vez():
+    modelo = Modelo([dec(["Oi!"]), dec(["Certo"])])
+    cxf = ConexaoFalsa(clientes=[], achar_no_leitor=True)
+    ag = AgenteAspa(cliente=modelo, documento="doc", verificar_area=lambda c: {}, conexao=cxf)
+    s1 = ag.processar({"phone": "5531999990000", "message": {"type": "text", "text": "oi"}})
+    assert cxf.pedidos_leitor == ["5531999990000"] and "Empresa X" in _estado(modelo.chamadas[0])
+    cxf.clientes, cxf.achar = [], False
+    ag.processar({"phone": "5531999990000", "context": s1["context"], "message": {"type": "text", "text": "e aí"}})
+    assert len(cxf.pedidos_leitor) == 1
+
+
+def test_desligado_e_prestadora_nao_consultam(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    modelo = Modelo([dec(["Oi!"])])
+    ag = AgenteAspa(cliente=modelo, documento="doc", verificar_area=lambda c: {})
+    ag.processar({"phone": "5531999990000", "message": {"type": "text", "text": "oi"}})
+    assert "Consulta de vagas DESLIGADA" in _estado(modelo.chamadas[0])
+    modelo2 = Modelo([dec(["Oi!"])])
+    cxf = ConexaoFalsa(clientes=[{"nome": "Empresa X", "locais": []}])
+    AgenteAspa(cliente=modelo2, documento="doc", verificar_area=lambda c: {}, conexao=cxf).processar(
+        {"phone": "5531999990000", "_publico": "prestadora", "message": {"type": "text", "text": "oi"}})
+    assert "Empresa X" not in _estado(modelo2.chamadas[0])
+
+
+# ---------------------------------------------------------------- com o Postgres de verdade
+@pytest.fixture
+def banco(monkeypatch):
+    url = os.environ.get("LEITOR_PG_URL")
+    if not url:
+        pytest.skip("defina LEITOR_PG_URL para testar com Postgres")
+    import psycopg
+    import sincronizar as s
+    with psycopg.connect(url) as con:
+        con.execute("DROP TABLE IF EXISTS conexao_agenda, conexao_profissionais, conexao_clientes, "
+                    "conexao_turnos, conexao_execucoes")
+    monkeypatch.setenv("DATABASE_URL", url)
+    cx._cache.clear()
+    cx._tabelas_ok.clear()
+    b = s.Banco(url)
+    b.criar()
+    return b
+
+
+def test_ponta_a_ponta_no_postgres(banco):
+    import sincronizar as s
+    hoje = datetime.now(cx.BRT).date()
+    dia = hoje + timedelta(days=3)
+    chave = cx.DIAS_SEMANA[dia.weekday()]
+    os_ = {"id": 1, "date_attendance": dia.isoformat(), "hour": "08:00", "status": 1,
+           "shifts": [{"id": 1, "name": "Manhã"}], "client": {"id": 9, "name": "Empresa X", "phone1": "(31) 99999-0000"},
+           "service": {"name": "Diária 4h"}, "address_id": 70,
+           "providers": [{"provider_id": 7, "provider": {"id": 7, "name": "Ana"}}]}
+    linha = s.linha_agenda(os_, 1)
+    banco.gravar_agenda([linha], {1: "Manhã", 2: "Tarde"}, hoje, 30)
+    base = {"status": "Ativo", "ativo": True, "cidade": None, "bairro": None, "preferencia_id": None,
+            "fumante": False, "medo_animais": None, "habilidades": [], "contratacao": None, "observacoes": None,
+            "consideracoes": None, "ausencias": []}
+    banco.gravar_profissionais([{**base, "id": 7, "nome": "Ana", "preferencia": "Ambos",
+                                 "disponibilidade": {chave: [1, 2]}}])
+    banco.gravar_clientes([{"id": 9, "nome": "Empresa X", "tipo": "PJ", "razao_social": None,
+                            "telefones": ["31999990000"], "aceita_fumante": False, "animais": None, "status": "Ativo",
+                            "locais": [{"id": 70, "endereco": "Rua A", "bairro": "Sion"}]}], completo=True)
+    banco.registrar("agenda", datetime.now(timezone.utc), True)
+    d = cx.dados_do_telefone("5531999990000")
+    assert d["clientes"][0]["nome"] == "Empresa X" and d["agendamentos"][0]["servico"] == "Diária 4h"
+    assert d["agenda_fresca"] is True and "Rua A, Sion" in cx.descrever(d)
+    # Ana ocupada de manha nesse dia, livre a tarde
+    assert cx.vagas(dia.isoformat(), ["manha"], {"tipo": "empresa"})["resultado"] == "sem_vaga"
+    assert cx.vagas(dia.isoformat(), ["tarde"], {"tipo": "empresa"})["resultado"] == "ha_vaga"
+    assert cx.vagas(hoje.isoformat(), ["tarde"], {})["resultado"] == "equipe_confirma"
+    assert cx.dados_do_telefone("5531988887777")["clientes"] == []

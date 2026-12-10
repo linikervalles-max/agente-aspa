@@ -1,0 +1,338 @@
+"""O agente le a copia do Conexao que o leitor grava no Postgres (nunca o Conexao direto).
+
+- dados_do_telefone(phone): cadastro do cliente e atendimentos marcados deste telefone.
+- vagas(data, turnos, perfil): pre-checagem de vaga (disponibilidade semanal - folgas -
+  atendimentos marcados - perfil incompativel). Nunca reserva e nunca devolve nomes.
+- consultar_leitor(phone): cliente novo do dia, pede ao leitor uma consulta pontual (ate 8 s).
+
+Desliga com AGENTE_CONEXAO=0. Agenda com mais de AGENTE_CONEXAO_MAX_MIN (90) min = desatualizada.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+import unicodedata
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+log = logging.getLogger("agente.conexao")
+BRT = timezone(timedelta(hours=-3))
+DIAS_SEMANA = ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]
+NOMES_DIA = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+
+_cache: dict[str, tuple[float, Any]] = {}
+_tabelas_ok: dict[str, float] = {}
+
+
+def ligado() -> bool:
+    return bool(os.environ.get("DATABASE_URL")) and os.environ.get("AGENTE_CONEXAO", "1") != "0"
+
+
+def _con():
+    import psycopg
+    return psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3)
+
+
+def _sem_acento(t: Any) -> str:
+    t = unicodedata.normalize("NFD", str(t or "").lower())
+    return "".join(c for c in t if unicodedata.category(c) != "Mn").strip()
+
+
+def final_tel(t: Any) -> str:
+    return re.sub(r"\D", "", str(t or ""))[-8:]
+
+
+def max_minutos() -> int:
+    try:
+        return int(os.environ.get("AGENTE_CONEXAO_MAX_MIN", "90"))
+    except ValueError:
+        return 90
+
+
+def _tem_tabelas(con) -> bool:
+    if time.time() - _tabelas_ok.get("t", 0) < 600:
+        return True
+    r = con.execute("SELECT to_regclass('conexao_agenda') IS NOT NULL AND to_regclass('conexao_clientes') "
+                    "IS NOT NULL AND to_regclass('conexao_execucoes') IS NOT NULL").fetchone()
+    if r and r[0]:
+        _tabelas_ok["t"] = time.time()
+        return True
+    return False
+
+
+def _ultima_agenda(con) -> datetime | None:
+    r = con.execute("SELECT max(fim) FROM conexao_execucoes WHERE tipo = 'agenda' AND ok").fetchone()
+    return r[0] if r else None
+
+
+def agenda_fresca(ultima: datetime | None, agora: datetime | None = None) -> bool:
+    if not ultima:
+        return False
+    agora = agora or datetime.now(timezone.utc)
+    return agora - ultima <= timedelta(minutes=max_minutos())
+
+
+# ------------------------------------------------------------------ cliente e agenda do telefone
+def dados_do_telefone(phone: str, cache_s: int = 300) -> dict | None:
+    """None = desligado/sem tabelas/erro. Senao {clientes, agendamentos, agenda_em, agenda_fresca}."""
+    final = final_tel(phone)
+    if not ligado() or len(final) < 8:
+        return None
+    agora = time.time()
+    if final in _cache and agora - _cache[final][0] < cache_s:
+        return _cache[final][1]
+    try:
+        with _con() as con:
+            if not _tem_tabelas(con):
+                return None
+            clientes = [
+                {"id": r[0], "nome": r[1], "tipo": r[2], "razao_social": r[3], "aceita_fumante": r[4],
+                 "animais": r[5], "locais": r[6] or []}
+                for r in con.execute("SELECT id, nome, tipo, razao_social, aceita_fumante, animais, locais "
+                                     "FROM conexao_clientes WHERE %s = ANY(finais) ORDER BY atualizado DESC LIMIT 3",
+                                     (final,)).fetchall()]
+            hoje = datetime.now(BRT).date()
+            agendamentos = [
+                {"data": r[0], "hora": r[1], "turnos": r[2] or [], "aba": r[3], "servico": r[4],
+                 "endereco_id": r[5], "cliente_id": r[6]}
+                for r in con.execute("SELECT data, hora, turnos, aba, servico, endereco_id, cliente_id "
+                                     "FROM conexao_agenda WHERE %s = ANY(cliente_finais) AND data >= %s "
+                                     "ORDER BY data, hora LIMIT 6", (final, hoje)).fetchall()]
+            ultima = _ultima_agenda(con)
+    except Exception:
+        log.exception("conexao: falha ao ler as tabelas")
+        return None
+    saida = {"clientes": clientes, "agendamentos": agendamentos,
+             "agenda_em": ultima, "agenda_fresca": agenda_fresca(ultima)}
+    _cache[final] = (agora, saida)
+    return saida
+
+
+def esquecer(phone: str) -> None:
+    _cache.pop(final_tel(phone), None)
+
+
+def _local_curto(l: dict) -> str:
+    """Rua e bairro, sem numero nem complemento (para conferir de forma parcial)."""
+    partes = [l.get("endereco"), l.get("bairro"), l.get("cidade")]
+    texto = ", ".join(p for p in partes if p)
+    extra = " / ".join(str(x) for x in (l.get("tipo"), l.get("subtipo")) if x)
+    if l.get("tamanho_m2"):
+        extra += f" {l['tamanho_m2']} m²"
+    return texto + (f" ({extra.strip()})" if extra.strip() else "")
+
+
+def _data_br(d: Any) -> str:
+    if isinstance(d, str):
+        d = date.fromisoformat(d[:10])
+    return f"{NOMES_DIA[d.weekday()]} {d:%d/%m}"
+
+
+def descrever(dados: dict) -> str:
+    """Texto para o estado do modelo. Sem nome nem telefone de profissional."""
+    partes = []
+    clientes = dados.get("clientes") or []
+    locais_por_id: dict = {}
+    if clientes:
+        itens = []
+        for c in clientes:
+            locais = c.get("locais") or []
+            for l in locais:
+                locais_por_id[l.get("id")] = l
+            nome = c.get("nome") or "?"
+            if c.get("razao_social") and c.get("razao_social") != nome:
+                nome += f" ({c['razao_social']})"
+            itens.append(f"{nome}, tipo {c.get('tipo') or '?'}; locais: " +
+                         ("; ".join(f"L{i}) {_local_curto(l)}" for i, l in enumerate(locais, 1)) or "nenhum"))
+        partes.append("Cadastro deste telefone no nosso sistema: " + " | ".join(itens) + ".")
+    else:
+        partes.append("Este telefone não está no nosso cadastro (cliente novo): colete os dados normalmente.")
+    ags = dados.get("agendamentos") or []
+    if ags:
+        linhas = []
+        for a in ags:
+            l = locais_por_id.get(a.get("endereco_id")) or {}
+            onde = ", ".join(x for x in (l.get("endereco"), l.get("bairro")) if x)
+            txt = f"{_data_br(a['data'])}"
+            if a.get("turnos"):
+                txt += " " + "/".join(a["turnos"])
+            if a.get("hora"):
+                txt += f" às {str(a['hora'])[:5]}"
+            if a.get("servico"):
+                txt += f", {a['servico']}"
+            if onde:
+                txt += f", em {onde}"
+            if a.get("aba") == "pendentes":
+                txt += ", PAGAMENTO PENDENTE"
+            linhas.append(txt)
+        partes.append("Atendimentos marcados deste telefone: " + "; ".join(linhas) + ".")
+    elif clientes:
+        partes.append("Nenhum atendimento marcado para este telefone nos próximos 30 dias.")
+    if not dados.get("agenda_fresca"):
+        em = dados.get("agenda_em")
+        quando = f" (última atualização {em.astimezone(BRT):%d/%m %H:%M})" if em else ""
+        partes.append("ATENÇÃO: a agenda está desatualizada" + quando +
+                      ": não confirme horário como certo; diga que confirma com a equipe e use destino \"humano\" se o cliente precisar da certeza.")
+    return " ".join(partes)
+
+
+# ------------------------------------------------------------------ vagas
+def tipo_cliente(*textos: Any) -> str:
+    t = _sem_acento(" ".join(str(x) for x in textos if x))
+    if re.search(r"empres|comerc|escritori|clinic|loja|consultori|hospital|condomin|galpao|industr|\bpj\b|juridic", t):
+        return "empresa"
+    if re.search(r"casa|apart|resid|\bap\b|\bpf\b|fisic|moradia|lar\b", t):
+        return "residencial"
+    return ""
+
+
+def preferencia(nome: Any) -> str:
+    t = _sem_acento(nome)
+    if not t:
+        return ""
+    if re.search(r"ambos|todos|qualquer|indiferente|tanto", t):
+        return "ambos"
+    if re.search(r"comerc|empres", t):
+        return "empresa"
+    if re.search(r"resid", t):
+        return "residencial"
+    return ""
+
+
+def _nome_turno(n: Any) -> str:
+    t = _sem_acento(n)
+    for chave in ("manha", "tarde", "noite", "madrugada"):
+        if t.startswith(chave):
+            return chave
+    return t
+
+
+def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: list[dict],
+                   agenda: list[dict], mapa_turnos: dict[str, str]) -> dict:
+    """Puro (testavel). mapa_turnos: id -> nome. Devolve contagens, nunca nomes."""
+    pedidos = [_nome_turno(t) for t in turnos] or ["manha"]
+    ids = {i for i, n in mapa_turnos.items() if _nome_turno(n) in pedidos}
+    if len({_nome_turno(mapa_turnos[i]) for i in ids}) < len(set(pedidos)):
+        return {"livres": 0, "a_conferir": 0, "motivo": "turno desconhecido"}
+    chave_dia = DIAS_SEMANA[dia.weekday()]
+    ocupados: set[int] = set()
+    for a in agenda:
+        nomes = {_nome_turno(t) for t in a.get("turnos") or []}
+        if not nomes or nomes & set(pedidos):
+            for p in a.get("profissionais") or []:
+                if p.get("id") is not None:
+                    ocupados.add(int(p["id"]))
+    tipo = perfil.get("tipo") or ""
+    livres = a_conferir = 0
+    for p in profissionais:
+        if p.get("ativo") is False or int(p["id"]) in ocupados:
+            continue
+        grade = {str(x) for x in ((p.get("disponibilidade") or {}).get(chave_dia) or [])}
+        if not ids <= grade:
+            continue
+        ausente = False
+        for au in p.get("ausencias") or []:
+            ini, fim = au.get("inicio") or au.get("fim"), au.get("fim") or au.get("inicio")
+            if ini and fim and ini <= dia.isoformat() <= fim and (au.get("turno") is None or str(au["turno"]) in ids):
+                ausente = True
+        if ausente:
+            continue
+        if p.get("fumante") and perfil.get("aceita_fumante") is not True:
+            continue
+        if perfil.get("animais") and p.get("medo_animais"):
+            continue
+        if perfil.get("precisa_passar") and not any("passad" in _sem_acento(h) for h in p.get("habilidades") or []):
+            continue
+        pref = preferencia(p.get("preferencia"))
+        if not pref or (pref != "ambos" and tipo and pref != tipo):
+            if not pref:
+                a_conferir += 1  # sem preferencia no cadastro: equipe decide
+            continue
+        livres += 1
+    return {"livres": livres, "a_conferir": a_conferir}
+
+
+def vagas(data_iso: str, turnos: list[str], perfil: dict) -> dict:
+    """Resultado para o modelo: ha_vaga | sem_vaga | equipe_confirma, com o motivo."""
+    try:
+        dia = date.fromisoformat((data_iso or "")[:10])
+    except ValueError:
+        return {"resultado": "equipe_confirma", "motivo": "data não entendida"}
+    hoje = datetime.now(BRT).date()
+    if dia <= hoje:
+        return {"resultado": "equipe_confirma", "motivo": "mesmo dia ou data passada"}
+    if dia > hoje + timedelta(days=29):
+        return {"resultado": "equipe_confirma", "motivo": "data além da agenda que temos (30 dias)"}
+    if not ligado():
+        return {"resultado": "equipe_confirma", "motivo": "consulta desligada"}
+    try:
+        with _con() as con:
+            if not _tem_tabelas(con):
+                return {"resultado": "equipe_confirma", "motivo": "sem dados"}
+            if not agenda_fresca(_ultima_agenda(con)):
+                return {"resultado": "equipe_confirma", "motivo": "agenda desatualizada"}
+            profs = [{"id": r[0], "ativo": r[1], "preferencia": r[2], "fumante": r[3], "medo_animais": r[4],
+                      "habilidades": r[5] or [], "disponibilidade": r[6] or {}, "ausencias": r[7] or []}
+                     for r in con.execute("SELECT id, ativo, preferencia, fumante, medo_animais, habilidades, "
+                                          "disponibilidade, ausencias FROM conexao_profissionais").fetchall()]
+            agenda = [{"turnos": r[0] or [], "profissionais": r[1] or []}
+                      for r in con.execute("SELECT turnos, profissionais FROM conexao_agenda WHERE data = %s",
+                                           (dia,)).fetchall()]
+            mapa = dict(con.execute("SELECT id, nome FROM conexao_turnos").fetchall())
+    except Exception:
+        log.exception("conexao: falha ao calcular vagas")
+        return {"resultado": "equipe_confirma", "motivo": "falha na consulta"}
+    if not profs:
+        return {"resultado": "equipe_confirma", "motivo": "sem dados de profissionais"}
+    if not mapa:
+        # ainda nao vimos os nomes dos turnos em nenhum atendimento
+        return {"resultado": "equipe_confirma", "motivo": "turnos ainda não conhecidos"}
+    r = calcular_vagas(dia, turnos, perfil, profs, agenda, mapa)
+    if r.get("motivo"):
+        return {"resultado": "equipe_confirma", "motivo": r["motivo"]}
+    if r["livres"] >= max(1, int(perfil.get("profissionais") or 1)):
+        return {"resultado": "ha_vaga", "motivo": ""}
+    if r["a_conferir"]:
+        return {"resultado": "equipe_confirma", "motivo": "há profissionais com perfil a conferir"}
+    return {"resultado": "sem_vaga", "motivo": ""}
+
+
+def descrever_vagas(data_iso: str, turnos: list[str], r: dict) -> str:
+    try:
+        quando = _data_br(data_iso) + " " + "+".join(turnos or ["manha"])
+    except ValueError:
+        quando = data_iso
+    if r["resultado"] == "ha_vaga":
+        return (f"Vaga para {quando}: HÁ profissional com perfil compatível livre (pré-checagem; não reserva). "
+                "Pode dizer que tem disponibilidade nesse dia e que a gente confirma a profissional ao fechar.")
+    if r["resultado"] == "sem_vaga":
+        return (f"Vaga para {quando}: NÃO há profissional compatível livre. Diga com naturalidade que esse dia "
+                "está cheio e ofereça outro dia ou turno (pode pedir nova consulta).")
+    return (f"Vaga para {quando}: não dá pra afirmar agora ({r.get('motivo')}). Não diga que tem nem que não tem: "
+            "siga coletando os dados e avise no resumo_para_equipe que a vaga precisa ser confirmada.")
+
+
+# ------------------------------------------------------------------ consulta pontual no leitor
+def consultar_leitor(phone: str, limite: float = 8.0) -> bool:
+    """Pede ao leitor que busque o telefone no Conexao agora. True = achou (ja gravado na tabela)."""
+    base = os.environ.get("LEITOR_URL", "").rstrip("/")
+    token = os.environ.get("LEITOR_TOKEN", "")
+    if not base or not token or len(final_tel(phone)) < 8:
+        return False
+    url = f"{base}/cliente?" + urllib.parse.urlencode({"telefone": re.sub(r"\D", "", phone)})
+    req = urllib.request.Request(url, headers={"authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=limite) as r:
+            achou = bool(json.loads(r.read() or b"{}").get("encontrado"))
+    except Exception as e:
+        log.info("leitor: consulta pontual falhou (%s)", type(e).__name__)
+        return False
+    if achou:
+        esquecer(phone)
+    return achou
