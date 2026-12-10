@@ -239,7 +239,7 @@ def _resposta_eco(corpo: dict) -> dict:
 @app.get("/saude")
 def saude() -> dict[str, str]:
     url = os.environ.get("DATABASE_URL", "")
-    banco = ("ausente" if not url else "referência não resolvida (${{...}} literal)" if "${{" in url
+    banco = ("ausente" if "DATABASE_URL" not in os.environ else "existe mas está VAZIA" if not url.strip() else "referência não resolvida (${{...}} literal)" if "${{" in url
              else "configurado")
     return {"status": "ok", "modo": MODO, "ligado": str(LIGADO), "token_configurado": str(bool(TOKEN)),
             "banco": banco, "variaveis_com_DATABASE": ", ".join(sorted(k for k in os.environ if "DATABASE" in k.upper()))}
