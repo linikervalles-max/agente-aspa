@@ -207,10 +207,10 @@ def test_rotina_horarios_e_relogin(monkeypatch):
     r = Rotina(banco, abrir, agora=lambda: relogio[0])
     r.passo()  # sem carga ainda: roda cadastro e agenda
     assert [x[0] for x in banco.reg] == ["cadastro", "agenda"] and all(x[1] for x in banco.reg)
-    relogio[0] += timedelta(minutes=5)
+    relogio[0] += timedelta(minutes=50)
     r.passo()
-    assert len(banco.reg) == 2  # nada antes de 10 min
-    relogio[0] += timedelta(minutes=6)
+    assert len(banco.reg) == 2  # nada antes de 1 hora
+    relogio[0] += timedelta(minutes=11)
     api.expirar_uma_vez = True  # sessao caiu: entra de novo e segue
     r.passo()
     assert banco.reg[-1][:2] == ("agenda", True) and len(aberturas) == 2

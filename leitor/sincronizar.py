@@ -1,7 +1,7 @@
 """Fase 2 do leitor: copia do Conexao para o Postgres (SO LEITURA no Conexao).
 
 Duas rotinas:
-- AGENDA (a cada 10 min seg-sex 7h-19h; de hora em hora fora disso): atendimentos de hoje
+- AGENDA (de hora em hora): atendimentos de hoje
   ate +30 dias das abas Programados (status 6), Previstos (1) e Pendentes (2).
 - CADASTRO (toda madrugada, 3h): profissionais (disponibilidade, ausencias, preferencia,
   habilidades, observacoes) e clientes (telefones, perfil e locais de atendimento).
