@@ -59,6 +59,37 @@ def _forma(ctx: object) -> str:
     return type(ctx).__name__
 
 
+_CHAVES_TELEFONE = ("phone", "telefone", "number", "numero", "whatsapp", "wa_id", "mobile", "mobilePhone",
+                    "celular", "cellphone", "phoneNumber", "phone_number", "id")
+
+
+def _telefone_do_corpo(corpo: dict) -> tuple[str, str]:
+    """O Aspa manda o telefone em "phone" ou dentro de "contact" (dict ou texto).
+    Devolve (telefone so com digitos, de onde veio)."""
+    def digitos(v: object) -> str:
+        d = "".join(c for c in str(v or "") if c.isdigit())
+        return d if 10 <= len(d) <= 15 else ""
+
+    if digitos(corpo.get("phone")):
+        return digitos(corpo.get("phone")), "phone"
+    contato = corpo.get("contact")
+    if isinstance(contato, str) and contato.strip().startswith("{"):
+        try:
+            contato = json.loads(contato)
+        except ValueError:
+            pass
+    if digitos(contato) and not isinstance(contato, (dict, list)):
+        return digitos(contato), "contact"
+    if isinstance(contato, dict):
+        for chave in _CHAVES_TELEFONE:
+            if digitos(contato.get(chave)):
+                return digitos(contato.get(chave)), f"contact.{chave}"
+        for chave, valor in contato.items():  # ultimo recurso: um valor com cara de telefone
+            if isinstance(valor, (str, int)) and digitos(valor):
+                return digitos(valor), f"contact.{chave}"
+    return "", "nao encontrado"
+
+
 def _registrar(request: Request, status: int, detalhe: str, corpo: object = None) -> None:
     auth = request.headers.get("authorization", "")
     item = {
@@ -72,6 +103,9 @@ def _registrar(request: Request, status: int, detalhe: str, corpo: object = None
         "tipo_message": type(corpo.get("message")).__name__ if isinstance(corpo, dict) else "",
         "tipo_context": type(corpo.get("context")).__name__ if isinstance(corpo, dict) else "",
         "context_recebido": _forma(corpo.get("context")) if isinstance(corpo, dict) else "",
+        "chaves_do_contact": (sorted(corpo["contact"].keys()) if isinstance(corpo, dict) and isinstance(corpo.get("contact"), dict)
+                              else type(corpo.get("contact")).__name__ if isinstance(corpo, dict) else ""),
+        "telefone_veio_de": (corpo.get("_telefone_veio_de") or _telefone_do_corpo(corpo)[1]) if isinstance(corpo, dict) else "",
         "mensagem_tem_cep": bool(achar_cep(str(((corpo.get("message") or {}) if isinstance(corpo, dict) and isinstance(corpo.get("message"), dict) else {}).get("text") or ""))),
     }
     _ULTIMAS.append(item)
@@ -248,6 +282,7 @@ async def aspa(request: Request) -> dict:
         raise HTTPException(status_code=400, detail="corpo invalido")
     if not isinstance(corpo.get("message"), dict):
         corpo["message"] = {"type": "text", "text": str(corpo.get("message") or "")}
+    corpo["phone"], corpo["_telefone_veio_de"] = _telefone_do_corpo(corpo)
     if request.query_params.get("publico") == "prestadora":  # fluxo das profissionais no Aspa
         corpo["_publico"] = "prestadora"
     _registrar(request, 200, f"ok, modo {MODO}", corpo)

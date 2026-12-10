@@ -294,3 +294,34 @@ def test_cpf_em_mensagem_anterior_vale_mesmo_mascarado():
     saida = ag.processar(corpo("me manda o pix do boleto", ctx))
     assert falso.buscas == [("52998224725", WHATS)]
     assert [m["text"] for m in saida["messages"]] == ["Segue:", PIX]
+
+
+def test_telefone_vem_do_contact():
+    import servidor
+    assert servidor._telefone_do_corpo({"phone": "5531999994033"}) == ("5531999994033", "phone")
+    assert servidor._telefone_do_corpo({"contact": {"name": "Dé", "phone": "+55 (31) 99999-4033"}}) == (
+        "5531999994033", "contact.phone")
+    assert servidor._telefone_do_corpo({"contact": {"nome": "Dé", "numeroWhats": "553199994033"}}) == (
+        "553199994033", "contact.numeroWhats")
+    assert servidor._telefone_do_corpo({"contact": '{"number": "5531999994033"}'}) == ("5531999994033", "contact.number")
+    assert servidor._telefone_do_corpo({"contact": "5531999994033"}) == ("5531999994033", "contact")
+    assert servidor._telefone_do_corpo({"contact": {"name": "x"}}) == ("", "nao encontrado")
+
+
+def test_aspa_usa_telefone_do_contact(monkeypatch):
+    import servidor
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(servidor, "TOKEN", "t")
+    monkeypatch.setattr(servidor, "MODO", "ia")
+    vistos = []
+
+    class Ag:
+        def processar(self, corpo):
+            vistos.append(corpo["phone"])
+            return {"context": {}, "messages": [{"text": "ok"}]}
+    monkeypatch.setattr(servidor, "agente", lambda: Ag())
+    r = TestClient(servidor.app).post("/aspa", headers={"Authorization": "Bearer t"},
+                                     json={"contact": {"phone": "5531999994033"}, "message": {"type": "text", "text": "oi"},
+                                           "context": None})
+    assert r.status_code == 200 and vistos == ["5531999994033"]
+    assert servidor._ULTIMAS[-1]["telefone_veio_de"] == "contact.phone"
