@@ -159,3 +159,18 @@ def gravar_historico(phone: str, payload: Any) -> bool:
     except Exception:
         log.exception("falha ao gravar historico")
         return False
+
+
+def resumo_historicos() -> dict[str, Any]:
+    """Quantos historicos ha no banco e o payload do mais recente (para ler o formato)."""
+    if not ligado():
+        return {"banco": "desligado"}
+    try:
+        _garantir_tabela()
+        with _conectar() as con:
+            total = con.execute("SELECT count(*) FROM historicos").fetchone()[0]
+            ultimo = con.execute("SELECT recebido, payload FROM historicos ORDER BY id DESC LIMIT 1").fetchone()
+        return {"total": total, "ultimo_recebido": str(ultimo[0]) if ultimo else "", "ultimo": ultimo[1] if ultimo else None}
+    except Exception:
+        log.exception("falha ao ler historicos")
+        return {"erro": "falha ao ler o banco"}

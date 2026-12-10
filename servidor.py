@@ -295,11 +295,22 @@ async def aspa_historico(request: Request) -> dict:
     return {"ok": True}
 
 
+def _historicos_no_banco() -> dict:
+    r = registro.resumo_historicos()
+    if "ultimo" in r:
+        r["formato_do_ultimo"] = _formato(r.pop("ultimo"))
+    return r
+
+
 @app.get("/historico-exemplo")
 def historico_exemplo(request: Request) -> dict:
     """Ultimo historico recebido, completo (com senha do painel)."""
     _checar_painel(request)
-    return _ULTIMO_HISTORICO or {"aviso": "nenhum historico recebido desde o ultimo deploy"}
+    if _ULTIMO_HISTORICO:
+        return _ULTIMO_HISTORICO
+    r = registro.resumo_historicos()
+    return {"recebido": r.get("ultimo_recebido"), "payload": r.get("ultimo")} if r.get("ultimo") else {
+        "aviso": "nenhum historico recebido ainda"}
 
 
 def _url_publica(request: Request) -> str:
@@ -324,7 +335,7 @@ def arte(nome: str):
 @app.get("/diagnostico")
 def diagnostico() -> dict:
     return {"modo": MODO, "token_configurado": bool(TOKEN), "asaas": asaas.diagnostico(),
-            "historicos_recebidos": list(_HISTORICOS), "ultimas_chamadas": list(_ULTIMAS)}
+            "historicos_recebidos": list(_HISTORICOS), "historicos_no_banco": _historicos_no_banco(), "ultimas_chamadas": list(_ULTIMAS)}
 
 
 @app.get("/teste-asaas")
