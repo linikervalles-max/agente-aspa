@@ -1,0 +1,195 @@
+"""Agenda das rotinas do leitor e a sessao no Conexao (um navegador so, nesta thread).
+
+- Cadastro (profissionais + clientes): 1x por dia, a partir de CONEXAO_HORA_CARGA (3h de Brasilia).
+  Na primeira vez que o servico sobe sem carga recente, roda logo.
+- Agenda: a cada CONEXAO_MIN_AGENDA (10) min seg-sex 7h-19h; a cada CONEXAO_MIN_AGENDA_FORA (60) fora.
+- Consulta pontual por telefone (cliente novo do dia): pedida pela pagina /cliente, atendida
+  entre uma pagina e outra das cargas, com limite de 10 s para quem pediu.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import queue
+import threading
+import time
+from datetime import datetime, timedelta
+from typing import Any, Callable
+from zoneinfo import ZoneInfo
+
+import sincronizar as s
+
+log = logging.getLogger("leitor.rotina")
+BR = ZoneInfo("America/Sao_Paulo")
+
+Abrir = Callable[[], tuple[Callable[[str, dict], tuple[int, Any]], Callable[[], None]]]
+
+
+def _env_int(nome: str, padrao: int) -> int:
+    try:
+        return int(os.environ.get(nome, padrao))
+    except ValueError:
+        return padrao
+
+
+class Rotina:
+    def __init__(self, banco: s.Banco, abrir: Abrir, agora: Callable[[], datetime] | None = None):
+        self.banco = banco
+        self.abrir = abrir
+        self.agora = agora or (lambda: datetime.now(BR))
+        self.hora_carga = _env_int("CONEXAO_HORA_CARGA", 3)
+        self.min_agenda = _env_int("CONEXAO_MIN_AGENDA", 10)
+        self.min_agenda_fora = _env_int("CONEXAO_MIN_AGENDA_FORA", 60)
+        self.dias = _env_int("CONEXAO_DIAS_AGENDA", 30)
+        self._get = None
+        self._fechar = None
+        self.fila: queue.Queue = queue.Queue()
+        self.tentou: dict[str, datetime] = {}
+        self.estado: dict[str, Any] = {"rodando": None}
+        self._negativos: dict[str, float] = {}
+        self._consultas: list[float] = []
+
+    # ------------------------------------------------------------------ sessao
+    def _entrar(self) -> None:
+        self._sair()
+        self._get, self._fechar = self.abrir()
+
+    def _sair(self) -> None:
+        if self._fechar:
+            try:
+                self._fechar()
+            except Exception:
+                pass
+        self._get = self._fechar = None
+
+    def get(self, caminho: str, params: dict) -> tuple[int, Any]:
+        for tentativa in (1, 2):
+            if not self._get:
+                self._entrar()
+            try:
+                status, corpo = self._get(caminho, params)
+            except Exception:
+                if tentativa == 2:
+                    raise
+                self._sair()  # navegador caiu: abre de novo
+                continue
+            if status in (401, 403) and tentativa == 1:
+                log.info("sessao expirou; entrando de novo")
+                self._sair()
+                continue
+            return status, corpo
+        raise s.SessaoCaiu("nao consegui entrar de novo")
+
+    # ------------------------------------------------------------------ agenda das rotinas
+    def _marco_carga(self, agora: datetime) -> datetime:
+        hoje = agora.replace(hour=self.hora_carga, minute=0, second=0, microsecond=0)
+        return hoje if agora >= hoje else hoje - timedelta(days=1)
+
+    def no_horario(self, agora: datetime) -> bool:
+        return agora.weekday() < 5 and 7 <= agora.hour < 19
+
+    def cadastro_devido(self, agora: datetime) -> bool:
+        t = self.tentou.get("cadastro")
+        if t and agora - t < timedelta(minutes=30):
+            return False
+        ult = self.banco.ultima_ok("cadastro")
+        return ult is None or ult < self._marco_carga(agora)
+
+    def agenda_devida(self, agora: datetime) -> bool:
+        t = self.tentou.get("agenda")
+        if t is None:
+            return True
+        minutos = self.min_agenda if self.no_horario(agora) else self.min_agenda_fora
+        return agora - t >= timedelta(minutes=minutos)
+
+    def passo(self) -> None:
+        agora = self.agora()
+        if self.cadastro_devido(agora):
+            self.rodar("cadastro")
+            agora = self.agora()
+        if self.agenda_devida(agora):
+            self.rodar("agenda")
+        self.atender_fila()
+
+    def rodar(self, tipo: str) -> None:
+        inicio = self.agora()
+        self.tentou[tipo] = inicio
+        self.estado["rodando"] = tipo
+        hoje = inicio.date()
+        try:
+            if tipo == "agenda":
+                linhas, turnos = s.coletar_agenda(self.get, hoje, self.dias, entre=self.atender_fila)
+                self.banco.gravar_agenda(linhas, turnos, hoje, self.dias)
+                cont = {"atendimentos": len(linhas), **{a: sum(1 for l in linhas if l["aba"] == a)
+                                                        for a in s.ABAS.values()}}
+            else:
+                profs = s.coletar_profissionais(self.get, hoje, entre=self.atender_fila)
+                self.banco.gravar_profissionais(profs)
+                clis = s.coletar_clientes(self.get, entre=self.atender_fila)
+                self.banco.gravar_clientes(clis, completo=True)
+                cont = {"profissionais": len(profs), "clientes": len(clis)}
+            self.banco.registrar(tipo, inicio, True, contagens=cont)
+            log.info("%s ok: %s", tipo, cont)
+        except Exception as e:
+            erro = f"{type(e).__name__}: {str(e)[:200]}"
+            log.warning("%s falhou: %s", tipo, erro)
+            try:
+                self.banco.registrar(tipo, inicio, False, erro)
+            except Exception:
+                log.exception("nem consegui registrar a falha")
+            if isinstance(e, s.SessaoCaiu):
+                self._sair()
+        finally:
+            self.estado["rodando"] = None
+
+    # ------------------------------------------------------------------ consulta pontual
+    def pedir_cliente(self, telefone: str, limite: float = 10.0) -> dict:
+        """Chamado pela thread da pagina. Espera ate `limite` segundos."""
+        final = s.final_tel(telefone)
+        if len(final) < 8:
+            return {"encontrado": False, "motivo": "telefone invalido"}
+        agora = time.monotonic()
+        if self._negativos.get(final, 0) > agora:
+            return {"encontrado": False, "motivo": "consultado ha pouco"}
+        self._consultas = [t for t in self._consultas if agora - t < 3600]
+        if len(self._consultas) >= _env_int("CONEXAO_CONSULTAS_HORA", 60):
+            return {"encontrado": False, "motivo": "limite de consultas por hora"}
+        self._consultas.append(agora)
+        pronto = threading.Event()
+        resultado: dict = {}
+        self.fila.put((telefone, pronto, resultado))
+        if not pronto.wait(limite):
+            resultado["cancelado"] = True
+            return {"encontrado": False, "motivo": "demorou mais de %ds" % limite}
+        return resultado
+
+    def atender_fila(self) -> None:
+        while True:
+            try:
+                telefone, pronto, resultado = self.fila.get_nowait()
+            except queue.Empty:
+                return
+            if resultado.get("cancelado"):
+                continue
+            try:
+                achados = s.buscar_cliente_por_telefone(self.get, telefone)
+                if achados:
+                    self.banco.gravar_clientes(achados, completo=False)
+                else:
+                    self._negativos[s.final_tel(telefone)] = time.monotonic() + 600
+                resultado.update({"encontrado": bool(achados), "clientes": len(achados)})
+            except Exception as e:
+                resultado.update({"encontrado": False, "motivo": type(e).__name__})
+            pronto.set()
+
+    def laco(self, parar: threading.Event | None = None) -> None:
+        self.banco.criar()
+        while not (parar and parar.is_set()):
+            try:
+                self.passo()
+            except Exception:
+                log.exception("erro no passo")
+            for _ in range(20):  # 10 s, atendendo a fila
+                self.atender_fila()
+                time.sleep(0.5)

@@ -1,0 +1,323 @@
+"""Fase 2 do leitor: transformacoes, coleta com API falsa (formatos iguais aos da descoberta)
+e gravacao num Postgres temporario (so roda se houver o Postgres instalado na maquina)."""
+
+from __future__ import annotations
+
+import glob
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "leitor"))
+
+import sincronizar as s  # noqa: E402
+from rotina import Rotina  # noqa: E402
+
+HOJE = date(2026, 12, 10)
+
+
+def _os(id_, status, cliente_tel="(31) 99876-5432", data="2026-12-11"):
+    return {"id": id_, "code": f"OS{id_}", "client_id": 9, "address_id": 70, "zone_id": 3, "service_id": 1,
+            "status": status, "virtual_status": 1, "payment_status": 0, "quantity_provider": 1, "hour": "08:00",
+            "date_attendance": data, "start_time": "08:00:00", "shifts": [{"id": 1, "name": "Manhã"}],
+            "client": {"id": 9, "name": "Empresa X", "phone1": cliente_tel},
+            "service": {"id": 1, "name": "Diária 8h"},
+            "providers": [{"provider_id": 7, "confirmation_status": 1,
+                           "provider": {"id": 7, "name": "Ana Souza", "service_preference": 1}}]}
+
+
+SEMANA = [{"id": 7, "name": "Ana Souza", "smoker": False, "pets_fears": None, "driver_licenses": [],
+           "service_preference": 1, "contract_type": 1,
+           "provider_availability": [{"sun": [], "mon": [1, 2], "tue": [1], "wed": [], "thu": [2], "fri": [1],
+                                      "sat": []}],
+           "provider_absence": [{"date_start": "2026-12-20", "date_end": "2026-12-22", "shift": 1, "active": True},
+                                {"date_start": "2026-11-01", "date_end": "2026-11-02", "shift": 1, "active": True}]}]
+
+
+class ApiFalsa:
+    def __init__(self, clientes=3, por_pagina=2, filtro_ignorado=False):
+        self.chamadas = []
+        self.clientes = [{"id": 100 + i, "name": f"Cliente {i}", "type": "PJ", "corporate_name": None,
+                          "phone1": f"(31) 9988{i:01d}-00{i:02d}", "extra_phones": [{"phone": "31 3333-000%d" % i}],
+                          "accepts_smoker_provider": False, "pets": None, "status": {"name": "Ativo"},
+                          "cpf": "111.111.111-11", "email": "x@y"} for i in range(clientes)]
+        self.por_pagina = por_pagina
+        self.filtro_ignorado = filtro_ignorado
+        self.expirar_uma_vez = False
+
+    def __call__(self, caminho, params):
+        self.chamadas.append((caminho, dict(params)))
+        if self.expirar_uma_vez:
+            self.expirar_uma_vez = False
+            return 401, {"error": "expired"}
+        if caminho.endswith("/order_services"):
+            st = int(params["filter[status]"])
+            itens = {6: [_os(1, 6, data="2026-12-10")], 1: [_os(2, 1), _os(3, 1, data="2027-02-01")],
+                     2: [_os(4, 2)]}[st]
+            return 200, {"data": itens, "meta": {"page": {"number": 1, "last": 1, "size": 50}}}
+        if caminho.endswith("/weekly_schedule"):
+            return 200, SEMANA
+        if caminho.endswith("/providers"):
+            return 200, {"data": [{"id": 7, "name": "Ana Souza", "skills": [{"skill": {"name": "Passadeira"}}],
+                                   "city": {"name": "Contagem"}, "address_district": "Eldorado",
+                                   "contract_type": {"name": "Agenciado"}, "phone1": "31999990000",
+                                   "business_unit_providers": [{"status": {"name": "Ativo"}}]}],
+                         "meta": {"page": {"last": 1}}}
+        if "/providers/availabilities/" in caminho:
+            return 200, {"availabilities": {"mon": [1]}}
+        if "/providers/" in caminho:
+            return 200, {"data": {"id": 7, "service_preference": {"id": 1, "name": "Comercial"},
+                                  "considerations": "Prefere manhã", "professional_observations": "Pontual",
+                                  "allergies": "poeira", "skills": [{"skill": {"name": "Passadeira"}}]}}
+        if caminho.endswith("/clients"):
+            if "filter[phone]" in params and not self.filtro_ignorado:
+                alvo = params["filter[phone]"]
+                itens = [c for c in self.clientes if s.digitos(c["phone1"]).endswith(alvo[-8:])]
+                return 200, {"data": itens}
+            n = int(params.get("page[number]", 1))
+            tam = int(params.get("page[size]", 50))
+            tam = min(tam, self.por_pagina)
+            fatia = self.clientes[(n - 1) * tam: n * tam]
+            last = max(1, -(-len(self.clientes) // tam))
+            return 200, {"data": fatia, "meta": {"page": {"number": n, "last": last}}}
+        if caminho.endswith("/addresses"):
+            return 200, {"addresses": [{"id": 70, "main": True, "address": "Rua A", "address_number": "10",
+                                        "address_district": "Sion", "city": {"name": "Belo Horizonte"},
+                                        "out_of_area": False, "zone": {"id": 3, "name": "BH - Centro"},
+                                        "type": {"name": "Comercial"}, "subtype": {"name": "Escritório"},
+                                        "property_size": 80, "number_of_bedrooms": 0, "number_of_bathrooms": 2,
+                                        "location": {"lat": -19.9, "lng": -43.9}}]}
+        return 404, None
+
+
+# ---------------------------------------------------------------- transformacoes
+def test_linha_agenda():
+    l = s.linha_agenda(_os(1, 6), 6)
+    assert l["aba"] == "programados" and l["data"] == "2026-12-11" and l["turnos"] == ["Manhã"]
+    assert l["cliente_telefones"] == ["31998765432"] and l["profissionais"][0]["nome"] == "Ana Souza"
+
+
+def test_disponibilidade_e_ausencias():
+    p = s.linha_profissional(SEMANA[0], None, {"service_preference": {"id": 1, "name": "Comercial"}}, HOJE)
+    assert p["disponibilidade"]["seg"] == [1, 2] and p["disponibilidade"]["dom"] == []
+    assert p["ausencias"] == [{"inicio": "2026-12-20", "fim": "2026-12-22", "turno": 1}]  # a de novembro some
+    assert p["preferencia"] == "Comercial"
+
+
+def test_telefones_e_final():
+    assert s.telefones_de("(31) 3333-0000", ["31 99999-8888", {"phone": "31999998888"}], "abc") == \
+        ["3133330000", "31999998888"]
+    assert s.final_tel("5531999998888") == s.final_tel("(31) 99999-8888")
+
+
+# ---------------------------------------------------------------- coleta
+def test_coleta_agenda_tres_abas():
+    api = ApiFalsa()
+    linhas, turnos = s.coletar_agenda(api, HOJE, 30)
+    assert {l["os_id"] for l in linhas} == {1, 2, 3, 4}
+    assert {p["filter[status]"] for _, p in api.chamadas} == {"6", "1", "2"}
+    assert turnos == {1: "Manhã"}
+    assert all(c.startswith("api/business_unit/order_services") for c, _ in api.chamadas)
+
+
+def test_coleta_profissionais_sem_dados_sensiveis():
+    profs = s.coletar_profissionais(ApiFalsa(), HOJE, pausa=0)
+    p = profs[0]
+    assert p["habilidades"] == ["Passadeira"] and p["cidade"] == "Contagem" and p["ativo"] is True
+    assert p["observacoes"] == "Pontual" and p["consideracoes"] == "Prefere manhã"
+    texto = str(profs)
+    assert "poeira" not in texto and "31999990000" not in texto  # alergia e telefone da profissional
+
+
+def test_coleta_clientes_paginas_e_sem_cpf():
+    api = ApiFalsa(clientes=5, por_pagina=2)
+    clis = s.coletar_clientes(api, pausa=0)
+    assert len(clis) == 5
+    assert clis[0]["locais"][0]["bairro"] == "Sion"
+    texto = str(clis)
+    assert "111.111" not in texto and "x@y" not in texto and "-19.9" not in texto
+
+
+def test_busca_por_telefone_confere_o_numero():
+    api = ApiFalsa(clientes=3)
+    achados = s.buscar_cliente_por_telefone(api, "55 31 99881-0001")
+    assert [c["id"] for c in achados] == [101]
+    # se o Conexao ignorar o filtro e devolver todo mundo, nao aceita ninguem errado
+    api2 = ApiFalsa(clientes=3, filtro_ignorado=True)
+    assert s.buscar_cliente_por_telefone(api2, "5531900000000") == []
+
+
+def test_so_get_na_api():
+    # as funcoes so recebem um `get`; nao existe caminho de escrita
+    for nome in dir(s):
+        assert not nome.lower().startswith(("post", "put", "delete", "patch"))
+
+
+# ---------------------------------------------------------------- rotina (horarios)
+class BancoFalso:
+    def __init__(self):
+        self.ult = {}
+        self.reg = []
+        self.agenda = self.profs = self.clis = None
+
+    def criar(self):
+        pass
+
+    def ultima_ok(self, tipo):
+        return self.ult.get(tipo)
+
+    def registrar(self, tipo, inicio, ok, erro="", contagens=None):
+        self.reg.append((tipo, ok, erro, contagens))
+        if ok:
+            self.ult[tipo] = inicio
+
+    def gravar_agenda(self, linhas, turnos, hoje, dias):
+        self.agenda = linhas
+
+    def gravar_profissionais(self, l):
+        self.profs = l
+
+    def gravar_clientes(self, l, completo):
+        self.clis = (l, completo)
+
+
+BR = ZoneInfo("America/Sao_Paulo")
+
+
+def test_rotina_horarios_e_relogin(monkeypatch):
+    monkeypatch.setattr(s.time, "sleep", lambda *_: None)
+    api = ApiFalsa()
+    aberturas = []
+
+    def abrir():
+        aberturas.append(1)
+        return api, lambda: None
+
+    relogio = [datetime(2026, 12, 10, 10, 0, tzinfo=BR)]  # quinta, 10h
+    banco = BancoFalso()
+    r = Rotina(banco, abrir, agora=lambda: relogio[0])
+    r.passo()  # sem carga ainda: roda cadastro e agenda
+    assert [x[0] for x in banco.reg] == ["cadastro", "agenda"] and all(x[1] for x in banco.reg)
+    relogio[0] += timedelta(minutes=5)
+    r.passo()
+    assert len(banco.reg) == 2  # nada antes de 10 min
+    relogio[0] += timedelta(minutes=6)
+    api.expirar_uma_vez = True  # sessao caiu: entra de novo e segue
+    r.passo()
+    assert banco.reg[-1][:2] == ("agenda", True) and len(aberturas) == 2
+    # sabado 10h: so de hora em hora; cadastro roda de novo (madrugada passou)
+    relogio[0] = datetime(2026, 12, 12, 10, 0, tzinfo=BR)
+    r.passo()
+    assert [x[0] for x in banco.reg[-2:]] == ["cadastro", "agenda"]
+    relogio[0] += timedelta(minutes=30)
+    r.passo()
+    assert banco.reg[-1][0] == "cadastro" or len(banco.reg) == 5
+    # madrugada seguinte 2h: ainda nao; 3h: sim
+    relogio[0] = datetime(2026, 12, 13, 2, 0, tzinfo=BR)
+    n = sum(1 for x in banco.reg if x[0] == "cadastro")
+    r.passo()
+    assert sum(1 for x in banco.reg if x[0] == "cadastro") == n
+    relogio[0] = datetime(2026, 12, 13, 3, 1, tzinfo=BR)
+    r.passo()
+    assert sum(1 for x in banco.reg if x[0] == "cadastro") == n + 1
+
+
+def test_consulta_pontual_pela_fila(monkeypatch):
+    import threading
+    api = ApiFalsa(clientes=3)
+    banco = BancoFalso()
+    r = Rotina(banco, lambda: (api, lambda: None))
+    resposta = {}
+    t = threading.Thread(target=lambda: resposta.update(r.pedir_cliente("5531998820002", limite=5)))
+    t.start()
+    for _ in range(50):
+        r.atender_fila()
+        if not t.is_alive():
+            break
+        time.sleep(0.05)
+    t.join()
+    assert resposta == {"encontrado": True, "clientes": 1}
+    assert banco.clis[1] is False and banco.clis[0][0]["id"] == 102
+
+
+# ---------------------------------------------------------------- Postgres de verdade (temporario)
+def _pg_bin():
+    for d in sorted(glob.glob("/usr/lib/postgresql/*/bin"), reverse=True):
+        if os.path.exists(os.path.join(d, "initdb")):
+            return d
+    return None
+
+
+@pytest.fixture(scope="module")
+def pg_url():
+    pytest.importorskip("psycopg")
+    if os.environ.get("LEITOR_PG_URL"):  # Postgres ja de pe (ex.: maquina onde o teste roda como root)
+        yield os.environ["LEITOR_PG_URL"]
+        return
+    b = _pg_bin()
+    if not b:
+        pytest.skip("Postgres nao instalado")
+    pasta = tempfile.mkdtemp()
+    if os.geteuid() == 0:
+        pytest.skip("initdb nao roda como root")
+    subprocess.run([f"{b}/initdb", "-D", pasta, "-U", "t", "--auth=trust", "-E", "UTF8"], check=True, capture_output=True)
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        porta = so.getsockname()[1]
+    proc = subprocess.Popen([f"{b}/postgres", "-D", pasta, "-p", str(porta), "-k", pasta, "-h", "127.0.0.1"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    url = f"postgresql://t@127.0.0.1:{porta}/postgres"
+    import psycopg
+    for _ in range(50):
+        try:
+            psycopg.connect(url).close()
+            break
+        except Exception:
+            time.sleep(0.2)
+    yield url
+    proc.terminate()
+    proc.wait()
+    shutil.rmtree(pasta, ignore_errors=True)
+
+
+def test_gravacao_no_postgres(pg_url):
+    import psycopg
+    with psycopg.connect(pg_url) as con:  # comeca limpo
+        con.execute("DROP TABLE IF EXISTS conexao_agenda, conexao_profissionais, conexao_clientes, "
+                    "conexao_turnos, conexao_execucoes")
+    banco = s.Banco(pg_url)
+    banco.criar()
+    banco.criar()  # idempotente
+    api = ApiFalsa(clientes=3)
+    linhas, turnos = s.coletar_agenda(api, HOJE, 30)
+    banco.gravar_agenda(linhas, turnos, HOJE, 30)
+    banco.gravar_profissionais(s.coletar_profissionais(api, HOJE, pausa=0))
+    banco.gravar_clientes(s.coletar_clientes(api, pausa=0), completo=True)
+    inicio = datetime.now(BR)
+    banco.registrar("agenda", inicio, True, contagens={"atendimentos": 3})
+    with psycopg.connect(pg_url) as con:
+        # a OS de fevereiro (fora dos 30 dias) nao entra
+        assert sorted(r[0] for r in con.execute("SELECT os_id FROM conexao_agenda")) == [1, 2, 4]
+        r = con.execute("SELECT aba FROM conexao_agenda WHERE '98765432' = ANY(cliente_finais) AND os_id=4").fetchone()
+        assert r == ("pendentes",)
+        disp = con.execute("SELECT disponibilidade->'seg', habilidades FROM conexao_profissionais").fetchone()
+        assert disp == ([1, 2], ["Passadeira"])
+        assert con.execute("SELECT count(*) FROM conexao_clientes WHERE '98810001' = ANY(finais)").fetchone()[0] == 1
+    # nova carga sem a OS 2: ela some; cliente que saiu do Conexao some na carga completa
+    banco.gravar_agenda([l for l in linhas if l["os_id"] != 2], {}, HOJE, 30)
+    banco.gravar_clientes(s.coletar_clientes(ApiFalsa(clientes=2), pausa=0), completo=True)
+    with psycopg.connect(pg_url) as con:
+        assert sorted(r[0] for r in con.execute("SELECT os_id FROM conexao_agenda")) == [1, 4]
+        assert con.execute("SELECT count(*) FROM conexao_clientes").fetchone()[0] == 2
+    sit = banco.situacao()
+    assert sit["conexao_agenda"] == 2 and sit["execucoes"][0]["tipo"] == "agenda"
+    assert banco.ultima_ok("agenda") is not None and banco.ultima_ok("cadastro") is None

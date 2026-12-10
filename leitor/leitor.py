@@ -1,12 +1,15 @@
 """Leitor do Conexao (servico separado no Railway).
 
-Fase 1 (agora): MODO DESCOBERTA. Entra no Conexao, passa pelas telas de atendimentos,
+Modo padrao (CONEXAO_MODO=sincronizar): fase 2, copia agenda, profissionais e clientes para o
+Postgres (ver sincronizar.py e rotina.py). O agente le SO essas tabelas.
+
+Fase 1 (CONEXAO_MODO=descoberta): MODO DESCOBERTA. Entra no Conexao, passa pelas telas de atendimentos,
 profissionais (ficha + disponibilidade) e clientes (ficha + locais), e grava no Postgres
 SO O FORMATO das respostas da API (chaves e tipos, sem valores) e as requisicoes que a
 trava bloqueou. Com isso escrevemos a fase 2 (carga da madrugada e agenda a cada 10 min).
 
 Variaveis: CONEXAO_USUARIO, CONEXAO_SENHA, DATABASE_URL. Opcional: CONEXAO_MODO
-(descoberta | parado), CONEXAO_CHROME (caminho do Chrome, so para teste local).
+(sincronizar | descoberta | parado), LEITOR_TOKEN (libera /cliente para o agente), CONEXAO_CHROME (caminho do Chrome, so para teste local).
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from conexao import Conexao, LoginFalhou, descobrir
+from conexao import Conexao, LoginFalhou, api_get, descobrir
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("leitor")
@@ -73,6 +76,44 @@ def rodar_descoberta() -> dict:
 
 
 _ULTIMO: dict = {"estado": "ainda nao rodou"}
+_ROTINA = None  # rotina.Rotina quando no modo sincronizar
+
+
+def abrir_sessao():
+    """Abre o navegador, entra e devolve (get, fechar). get so faz GET na API."""
+    from playwright.sync_api import sync_playwright
+
+    pw = sync_playwright().start()
+    c = Conexao(pw)
+    try:
+        c.abrir()
+        c.entrar()
+        c.ir("atendimentos", "atendimentos")  # a tela chama a API e o leitor pega a autorizacao
+        for _ in range(30):
+            if c._auth and c._api_base:
+                break
+            c.pagina.wait_for_timeout(500)
+        if not c._auth:
+            raise LoginFalhou("entrei, mas nao achei a autorizacao da API")
+    except Exception:
+        c.fechar()
+        pw.stop()
+        raise
+
+    def fechar():
+        c.fechar()
+        pw.stop()
+
+    return (lambda caminho, params: api_get(c, caminho, params)), fechar
+
+
+def _situacao() -> dict:
+    if not _ROTINA:
+        return {}
+    try:
+        return {"rodando_agora": _ROTINA.estado.get("rodando"), **_ROTINA.banco.situacao()}
+    except Exception as e:
+        return {"erro_banco": type(e).__name__}
 
 
 class _Pagina(BaseHTTPRequestHandler):
@@ -90,7 +131,10 @@ class _Pagina(BaseHTTPRequestHandler):
         if self.path.split("?")[0] == "/resumo":
             # sem senha: so nomes de telas, caminhos da API e nomes de campos (nenhum valor, nenhum dado pessoal)
             import html as _html
-            linhas = [f"estado: {_ULTIMO.get('estado')}  erro: {_ULTIMO.get('erro') or '-'}", "", "EVENTOS"]
+            linhas = [f"estado: {_ULTIMO.get('estado')}  erro: {_ULTIMO.get('erro') or '-'}"]
+            if _ROTINA:
+                linhas += ["", "SINCRONIZACAO (so contagens)", json.dumps(_situacao(), ensure_ascii=False, indent=1, default=str)]
+            linhas += ["", "EVENTOS"]
             linhas += [f"- {e}" for e in _ULTIMO.get("eventos") or []]
             linhas += ["", "BLOQUEADAS"] + [f"- {b.get('tela')} {b.get('metodo')} {b.get('caminho', '')[:80]}"
                                             for b in _ULTIMO.get("bloqueadas") or []]
@@ -109,11 +153,31 @@ class _Pagina(BaseHTTPRequestHandler):
             corpo = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
                      "<pre style='white-space:pre-wrap;font-size:12px'>" + _html.escape("\n".join(linhas)) + "</pre>").encode()
             self._enviar(200, corpo, "text/html; charset=utf-8")
+        elif self.path.split("?")[0] == "/cliente":
+            # consulta pontual pelo telefone (so para o agente, com LEITOR_TOKEN). Responde so se achou;
+            # os dados ficam na tabela conexao_clientes, que o agente le.
+            from urllib.parse import parse_qs, urlsplit
+            token = os.environ.get("LEITOR_TOKEN", "")
+            enviado = self.headers.get("authorization", "")
+            if not token or not _ROTINA:
+                self._enviar(503, b'{"erro": "consulta desligada"}', "application/json")
+            elif not hmac.compare_digest(enviado, f"Bearer {token}"):
+                self._enviar(401, b'{"erro": "token"}', "application/json")
+            else:
+                tel = (parse_qs(urlsplit(self.path).query).get("telefone") or [""])[0]
+                r = _ROTINA.pedir_cliente(tel)
+                self._enviar(200, json.dumps(r).encode(), "application/json")
         elif self.path.split("?")[0] in ("/saude", "/"):
             # sem senha: so o estado, o erro e contagens (nenhum formato, nenhum dado)
             resumo = {"estado": _ULTIMO.get("estado"), "erro": _ULTIMO.get("erro"), "segundos": _ULTIMO.get("segundos"),
                       "eventos": len(_ULTIMO.get("eventos") or []), "respostas": len(_ULTIMO.get("respostas") or []),
                       "bloqueadas": len(_ULTIMO.get("bloqueadas") or []), "painel_senha_configurada": bool(senha)}
+            if _ROTINA:
+                sit = _situacao()
+                resumo = {"modo": "sincronizar", "rodando_agora": sit.get("rodando_agora"),
+                          "agenda": sit.get("conexao_agenda"), "profissionais": sit.get("conexao_profissionais"),
+                          "clientes": sit.get("conexao_clientes"), "ultimas": (sit.get("execucoes") or [])[:4],
+                          "erro_banco": sit.get("erro_banco")}
             self._enviar(200, json.dumps(resumo, ensure_ascii=False).encode(), "text/plain; charset=utf-8")
         elif not ok:
             texto = ("Falta a variavel PAINEL_SENHA neste servico." if not senha
@@ -152,8 +216,21 @@ def _servir_pagina() -> None:
 
 
 def main() -> None:
+    global _ROTINA
     _servir_pagina()
-    modo = os.environ.get("CONEXAO_MODO", "descoberta")
+    modo = os.environ.get("CONEXAO_MODO", "sincronizar")
+    if modo == "sincronizar":
+        import rotina
+        import sincronizar
+
+        url = os.environ.get("DATABASE_URL", "")
+        if not url:
+            _ULTIMO["estado"] = "sem DATABASE_URL"
+            log.error("modo sincronizar precisa de DATABASE_URL")
+        else:
+            _ULTIMO["estado"] = "sincronizando"
+            _ROTINA = rotina.Rotina(sincronizar.Banco(url), abrir_sessao)
+            _ROTINA.laco()  # nao volta
     if modo == "descoberta":
         _ULTIMO.clear()
         _ULTIMO["estado"] = "rodando"

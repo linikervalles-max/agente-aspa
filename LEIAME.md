@@ -110,3 +110,19 @@ No Railway: novo serviço a partir deste repositório, branch `leitor-conexao`, 
 `leitor` (usa o Dockerfile da pasta). Variáveis: `CONEXAO_USUARIO`, `CONEXAO_SENHA`,
 `DATABASE_URL` (referência ao Postgres) e `PAINEL_SENHA`. Gere um domínio público e abra
 `/descoberta` (qualquer usuário + PAINEL_SENHA) para ver o resultado.
+
+Fase 2 (padrão, `CONEXAO_MODO=sincronizar`): copia para o Postgres, só com GET na API do Conexão:
+- `conexao_agenda`: atendimentos de hoje até +30 dias das abas Programados, Previstos e Pendentes.
+  A cada 10 min seg-sex 7h-19h (Brasília) e de hora em hora fora disso.
+- `conexao_profissionais` (disponibilidade semanal, ausências, preferência, habilidades, fumante,
+  medo de animais, bairro/cidade, observações) e `conexao_clientes` (telefones, tipo, aceita
+  fumante, animais, locais de atendimento): carga completa toda madrugada às 3h (e logo ao subir,
+  se não houver carga do dia).
+- `conexao_turnos` (id → Manhã/Tarde/...) e `conexao_execucoes` (histórico das rotinas).
+- Nunca grava CPF/CNPJ, e-mail, nascimento, dados bancários, telefone/CSAT da profissional,
+  alergias, remuneração nem coordenadas.
+- `GET /cliente?telefone=...` com `Authorization: Bearer LEITOR_TOKEN`: consulta pontual de um
+  cliente novo do dia (até 10 s); responde só `encontrado` e grava em `conexao_clientes`.
+- `/saude` e `/resumo` mostram só contagens e horários das rotinas.
+Variáveis opcionais: `CONEXAO_HORA_CARGA` (3), `CONEXAO_MIN_AGENDA` (10), `CONEXAO_MIN_AGENDA_FORA` (60),
+`CONEXAO_DIAS_AGENDA` (30), `LEITOR_TOKEN`.
