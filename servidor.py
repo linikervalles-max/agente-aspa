@@ -29,6 +29,7 @@ import html
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+import asaas
 import registro
 from fastapi.concurrency import run_in_threadpool
 

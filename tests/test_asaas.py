@@ -248,3 +248,37 @@ def test_nota_indisponivel_vai_para_financeiro():
     saida = ag.processar(corpo(CPF))
     assert "indisponível" in ag.cliente.chamadas[1]["messages"][-1]["content"][-1]["text"]
     assert saida["variable"] == "financeiro"
+
+
+def test_diagnostico_sem_dados_pessoais(monkeypatch):
+    def get(caminho, params=None):
+        if caminho == "/customers" and params.get("cpfCnpj"):
+            return {"data": [{"id": "cus_1", "mobilePhone": "(31) 99999-0000"}]}
+        if caminho == "/customers":
+            return {"totalCount": 3}
+        if caminho == "/invoices":
+            return {"totalCount": 0}
+        return {"data": [{"status": "RECEIVED"}, {"status": "PENDING"}]}
+    monkeypatch.setattr(asaas, "_get", get)
+    d = asaas.diagnostico(CPF)
+    assert d["ligado"] and d["clientes_na_conta"] == 3
+    assert d["cadastros"] == [{"removido": False, "celular_final": "0000", "telefone_final": "",
+                               "cobrancas_por_status": {"RECEIVED": 1, "PENDING": 1}, "notas_fiscais": 0}]
+    assert "cus_1" not in json.dumps(d)
+
+
+def test_diagnostico_chave_de_outro_ambiente(monkeypatch):
+    monkeypatch.setenv("ASAAS_API_KEY", "$aact_prod_x")
+    d = asaas.diagnostico()
+    assert d["chave_configurada"] and not d["chave_e_do_ambiente"] and not d["ligado"]
+
+
+def test_rotas_de_diagnostico(monkeypatch):
+    import servidor
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(servidor, "PAINEL_SENHA", "s3")
+    monkeypatch.setattr(asaas, "_get", lambda c, p=None: {"totalCount": 1, "data": []})
+    cli = TestClient(servidor.app)
+    assert cli.get("/diagnostico").json()["asaas"]["ligado"] is True
+    assert cli.get("/teste-asaas").status_code == 401
+    assert cli.get("/teste-asaas?cpf=" + CPF, auth=("x", "s3")).json()["cadastros"] == []
