@@ -190,7 +190,14 @@ class Conexao:
 
     def _pistas_login(self) -> str:
         """O que ajuda a entender a falha, sem dados: requisicoes barradas pela trava e o texto da tela."""
-        pistas = "; rede: " + (" | ".join(self.login_rede[-4:]) or "nenhum pedido de login saiu")
+        pistas = ""
+        try:  # so o formato do que foi digitado (nunca o valor): tamanho e se tem @
+            v = self.pagina.locator("input:visible:not([type=password])").first.input_value(timeout=1000)
+            pistas += f"; campo usuario: {len(v)} caracteres, {'com' if '@' in v else 'sem'} @"
+            pistas += f", variavel: {len(os.environ.get('CONEXAO_USUARIO', '').strip())} caracteres"
+        except Exception:
+            pass
+        pistas += "; rede: " + (" | ".join(self.login_rede[-4:]) or "nenhum pedido de login saiu")
         barradas = [f"{b['metodo']} {b['caminho'][:60]}" for b in self.reg.bloqueadas if b.get("tela") == "login"][-3:]
         if barradas:
             pistas += "; barradas: " + ", ".join(barradas)

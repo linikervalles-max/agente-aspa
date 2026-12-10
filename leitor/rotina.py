@@ -166,6 +166,8 @@ class Rotina:
             if type(e).__name__ == "LoginFalhou":
                 self.falhas_login += 1
                 self.ultima_falha = self.agora()
+                if "login 401" in str(e):  # o Conexao recusou usuario/senha: nao insiste
+                    self.falhas_login = 3
                 self.estado["login"] = (f"falhou {self.falhas_login}x" + (
                     "; PARADO ate novo deploy (confira CONEXAO_USUARIO/CONEXAO_SENHA)" if self.falhas_login >= 3 else ""))
         finally:
@@ -214,8 +216,12 @@ class Rotina:
     def laco(self, parar: threading.Event | None = None) -> None:
         self.banco.criar()
         try:  # falhas de login de antes do deploy continuam valendo (o deploy nao zera a espera)
-            n, quando = self.banco.falhas_login_recentes()
-            if n:
+            n, quando, recusado = self.banco.falhas_login_recentes()
+            if n and recusado:
+                # a ultima foi recusa de usuario/senha: um deploy novo (ex.: variavel corrigida) tenta 1 vez ja
+                self.falhas_login, self.ultima_falha = 2, None
+                self.estado["login"] = "usuario/senha recusados antes do deploy; 1 tentativa agora"
+            elif n:
                 self.falhas_login, self.ultima_falha = min(n, 2), quando  # depois do deploy: so mais 1 tentativa, 2h apos a ultima falha
                 self.estado["login"] = f"falhou {n}x antes do deploy; proxima tentativa 2h apos a ultima"
         except Exception:
