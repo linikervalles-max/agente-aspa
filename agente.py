@@ -544,17 +544,16 @@ EMISSOR = os.environ.get("ASAAS_EMISSOR", "MB Contagem Conservação e Cuidados 
 
 
 def _ficha(titulo: str, valor: Any, numero: str | None, link: str | None, data: tuple[str, str | None]) -> str:
-    """Informacoes uma embaixo da outra, na ordem pedida por De (10/12): valor, numero, link, data, emissor."""
-    linhas = [titulo, ""]
-    if valor not in (None, ""):
-        linhas.append(f"Valor: {_reais(valor)}")
+    """Informacoes uma embaixo da outra, na ordem pedida por De (10/12): emissor, numero, data, valor, link."""
+    linhas = [f"💰 {titulo}", "", f"Emissor: {EMISSOR}"]
     if numero:
         linhas.append(f"Número: {numero}")
-    if link:
-        linhas.append(f"Link: {link}")
     if data[1]:
         linhas.append(f"{data[0]}: {_data_br(data[1])}")
-    linhas.append(f"Emissor: {EMISSOR}")
+    if valor not in (None, ""):
+        linhas.append(f"Valor: {_reais(valor)}")
+    if link:
+        linhas.append(f"Link: {link}")
     return "\n".join(linhas)
 
 

@@ -40,7 +40,7 @@ class Modelo:
                                content=[SimpleNamespace(type="text", text=json.dumps(self.decisoes.pop(0)))])
 
 
-FICHA_PIX = "Segue o Pix (o código copia e cola vem logo abaixo):\n\nValor: R$ 245,00\nNúmero: 4521\nLink: https://sandbox.asaas.com/i/1\nVencimento: 15/12/2026\nEmissor: MB Contagem Conservação e Cuidados Ltda"
+FICHA_PIX = "💰 Segue o Pix (o código copia e cola vem logo abaixo):\n\nEmissor: MB Contagem Conservação e Cuidados Ltda\nNúmero: 4521\nVencimento: 15/12/2026\nValor: R$ 245,00\nLink: https://sandbox.asaas.com/i/1"
 
 
 def dec(msgs, acao="", cpf="", numero=0, forma="", destino="continuar"):
@@ -179,7 +179,7 @@ def test_boleto_vai_com_link_e_linha_separada():
     ag = agente([dec([], acao="buscar", cpf=CPF),
                  dec(["Aqui está:"], acao="enviar", numero=1, forma="boleto")])
     textos = [m["text"] for m in ag.processar(corpo(CPF))["messages"]]
-    assert textos == ["Segue o boleto (a linha digitável vem logo abaixo):\n\nValor: R$ 245,00\nNúmero: 4521\nLink: https://sandbox.asaas.com/b/pdf/1\nVencimento: 15/12/2026\nEmissor: MB Contagem Conservação e Cuidados Ltda", LINHA]
+    assert textos == ["💰 Segue o boleto (a linha digitável vem logo abaixo):\n\nEmissor: MB Contagem Conservação e Cuidados Ltda\nNúmero: 4521\nVencimento: 15/12/2026\nValor: R$ 245,00\nLink: https://sandbox.asaas.com/b/pdf/1", LINHA]
 
 
 def test_enviar_em_outra_mensagem_usa_lista_guardada():
@@ -239,7 +239,7 @@ def test_desligado_sem_chave(monkeypatch):
 def test_reenvia_nota_fiscal():
     ag = agente([dec([], acao="buscar", cpf=CPF), dec(["Segue a nota de 05/12:"], acao="enviar", numero=1, forma="nota")])
     saida = ag.processar(corpo(f"{CPF} me manda a nota"))
-    assert [m["text"] for m in saida["messages"]] == ["Segue a nota fiscal:\n\nValor: R$ 245,00\nNúmero: 123\nLink: https://sandbox.asaas.com/nf/123.pdf\nEmissão: 05/12/2026\nEmissor: MB Contagem Conservação e Cuidados Ltda"]
+    assert [m["text"] for m in saida["messages"]] == ["💰 Segue a nota fiscal:\n\nEmissor: MB Contagem Conservação e Cuidados Ltda\nNúmero: 123\nEmissão: 05/12/2026\nValor: R$ 245,00\nLink: https://sandbox.asaas.com/nf/123.pdf"]
     estado = ag.cliente.chamadas[1]["messages"][-1]["content"][-1]["text"]
     assert "N1) nº 123, emitida 05/12/2026, R$ 245,00" in estado and "nf/123" not in estado
 
