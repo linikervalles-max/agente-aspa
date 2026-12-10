@@ -38,6 +38,7 @@ class Registro:
     respostas: list[dict[str, Any]] = field(default_factory=list)
     bloqueadas: list[dict[str, Any]] = field(default_factory=list)
     eventos: list[str] = field(default_factory=list)
+    endpoints: list[str] = field(default_factory=list)
     tela: str = ""
 
 
@@ -47,12 +48,16 @@ class Conexao:
         self.executavel = executavel or os.environ.get("CONEXAO_CHROME") or None
         self.canal = canal
         self.em_login = False
+        self._auth = ""
+        self._api_base = ""
         self.reg = Registro()
         self.browser = self.contexto = self.pagina = None
 
     # ------------------------------------------------------------------ trava
     def _rota(self, route: Any) -> None:
         req = route.request
+        if API.search(req.url) and req.headers.get("authorization"):
+            self._auth = req.headers["authorization"]  # so em memoria, nunca gravado
         if pode_passar(req.method, req.url, self.em_login):
             route.continue_()
             return
@@ -64,6 +69,10 @@ class Conexao:
         try:
             if not API.search(resp.url) or "json" not in (resp.headers.get("content-type") or ""):
                 return
+            if "/business_unit/" in resp.url and not self._api_base:
+                from urllib.parse import urlsplit as _u
+                partes = _u(resp.url)
+                self._api_base = f"{partes.scheme}://{partes.netloc}"
             if self.em_login:  # resposta do login pode trazer token: nao guarda nem o formato
                 self.reg.respostas.append({"tela": "login", "metodo": resp.request.method,
                                            "caminho": caminho_mascarado(resp.url), "status": resp.status, "forma": "omitida"})
@@ -154,7 +163,7 @@ class Conexao:
         if PROIBIDO.search(texto):
             raise ValueError(f"texto de acao proibido: {texto}")
         self.reg.tela = tela
-        alvo = self.pagina.get_by_text(texto, exact=True).first
+        alvo = self.pagina.get_by_text(re.compile(r"^\s*" + re.escape(texto) + r"\s*$", re.I)).first
         if not alvo.count():
             self.reg.eventos.append(f"nao achei '{texto}' em {tela}")
             return False
@@ -166,6 +175,10 @@ class Conexao:
         """Abre o primeiro item de uma lista (para ver a ficha). Clica no nome, nunca em botao."""
         self.reg.tela = tela
         p = self.pagina
+        try:
+            p.locator("tbody tr td, [role=row] [role=cell], mat-row").first.wait_for(state="visible", timeout=20000)
+        except Exception:
+            pass
         linhas = p.locator("table tbody tr")
         if not linhas.count():
             linhas = p.locator("[role=row]:not(:has([role=columnheader]))")
@@ -188,6 +201,30 @@ class Conexao:
         except Exception:
             pass
         time.sleep(1.5)
+
+
+_ENDPOINT = re.compile(r"""["'`]/?((?:api|auth_api)/business_unit/[A-Za-z0-9_\-/${}.:]+)""")
+
+
+def endpoints_do_site(c: "Conexao") -> list[str]:
+    """Le o codigo JavaScript do site (arquivos publicos, GET) e lista os caminhos da API que ele usa."""
+    srcs = c.pagina.evaluate("() => [...document.scripts].map(s => s.src).filter(Boolean)")
+    achados: set[str] = set()
+    for src in srcs:
+        try:
+            texto = c.contexto.request.get(src, timeout=30000).text()
+        except Exception:
+            continue
+        achados.update(m.group(1).rstrip("/") for m in _ENDPOINT.finditer(texto))
+    return sorted(achados)
+
+
+def api_get(c: "Conexao", caminho: str, params: dict | None = None) -> Any:
+    """GET direto na API com a sessao do navegador. So GET, por construcao."""
+    base = (c._api_base or os.environ.get("CONEXAO_API", "https://api.conexaomaria.com.br")).rstrip("/")
+    headers = {"authorization": c._auth, "accept": "application/json"} if c._auth else {"accept": "application/json"}
+    r = c.contexto.request.get(f"{base}/{caminho.lstrip('/')}", params=params or {}, headers=headers, timeout=30000)
+    return r.status, (r.json() if "json" in (r.headers.get("content-type") or "") else None)
 
 
 def descobrir(conexao: Conexao) -> Registro:
@@ -221,6 +258,31 @@ def descobrir(conexao: Conexao) -> Registro:
         except Exception as e:
             c.reg.eventos.append(f"falhou: {tela or tipo}: {type(e).__name__}")
             log.warning("passo %s falhou: %s", tela, e)
+    try:
+        eps = endpoints_do_site(c)
+        c.reg.endpoints = eps
+        c.reg.eventos.append(f"endpoints no codigo do site: {len(eps)}")
+    except Exception as e:
+        c.reg.eventos.append(f"falhou: endpoints: {type(e).__name__}")
+        eps = []
+    # amostras pequenas (5 itens) direto da API, so formato
+    from datetime import date, timedelta
+    hoje = date.today()
+    amostras = [("api/business_unit/order_services", {"filter[start_date]": hoje.isoformat(),
+                 "filter[end_date]": (hoje + timedelta(days=14)).isoformat(), "page[size]": "5", "page[number]": "1"})]
+    for ep in eps:
+        if "{" in ep or "$" in ep or ":" in ep:
+            continue
+        if re.search(r"/(providers|clients|provider_absence|weekly_schedule|schedules|zones)$", ep):
+            amostras.append((ep, {"page[size]": "5", "page[number]": "1"}))
+    for caminho, params in amostras[:12]:
+        c.reg.tela = "api-direta"
+        try:
+            status, corpo = api_get(c, caminho, params)
+            c.reg.respostas.append({"tela": "api-direta", "metodo": "GET", "caminho": "/" + caminho + "?" + "&".join(sorted(params)),
+                                    "status": status, "forma": forma(corpo)})
+        except Exception as e:
+            c.reg.eventos.append(f"falhou: api {caminho}: {type(e).__name__}")
     return c.reg
 
 

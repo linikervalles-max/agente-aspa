@@ -65,7 +65,7 @@ def rodar_descoberta() -> dict:
         finally:
             c.fechar()
     resultado = {"erro": erro, "segundos": round(time.monotonic() - inicio, 1), "eventos": reg.eventos,
-                 "bloqueadas": reg.bloqueadas, "respostas": reg.respostas}
+                 "bloqueadas": reg.bloqueadas, "respostas": reg.respostas, "endpoints": reg.endpoints}
     gravar(ok, resultado)
     log.info("descoberta %s em %.0fs: %d respostas, %d bloqueadas, erro=%s",
              "ok" if ok else "FALHOU", resultado["segundos"], len(reg.respostas), len(reg.bloqueadas), erro or "-")
@@ -94,6 +94,7 @@ class _Pagina(BaseHTTPRequestHandler):
             linhas += [f"- {e}" for e in _ULTIMO.get("eventos") or []]
             linhas += ["", "BLOQUEADAS"] + [f"- {b.get('tela')} {b.get('metodo')} {b.get('caminho', '')[:80]}"
                                             for b in _ULTIMO.get("bloqueadas") or []]
+            linhas += ["", "ENDPOINTS NO CODIGO DO SITE"] + list(_ULTIMO.get("endpoints") or [])
             linhas += ["", "RESPOSTAS DA API (campos)"]
             for r in _ULTIMO.get("respostas") or []:
                 if "i18n" in r.get("caminho", ""):
