@@ -71,13 +71,34 @@ def final_tel(tel: str) -> str:
 
 
 def dados(corpo: Any) -> list[dict]:
+    """Lista de itens de uma resposta: lista direta, {"data": [...]}, {"data": {"x": [...]}} ou {"x": [...]}."""
     if isinstance(corpo, list):
         return [x for x in corpo if isinstance(x, dict)]
     if isinstance(corpo, dict):
         for chave in ("data", "items", "results"):
             if isinstance(corpo.get(chave), list):
                 return [x for x in corpo[chave] if isinstance(x, dict)]
+        if isinstance(corpo.get("data"), dict):
+            achado = dados({k: v for k, v in corpo["data"].items() if isinstance(v, list)})
+            if achado:
+                return achado
+        for chave, valor in corpo.items():
+            if chave not in ("meta", "links", "included", "errors") and isinstance(valor, list) \
+                    and any(isinstance(x, dict) for x in valor):
+                return [x for x in valor if isinstance(x, dict)]
     return []
+
+
+FORMATOS: dict[str, Any] = {}  # ultima "cara" de cada lista (so chaves e tamanhos), para diagnostico
+
+
+def _cara(corpo: Any) -> Any:
+    if isinstance(corpo, list):
+        return f"lista({len(corpo)})"
+    if isinstance(corpo, dict):
+        return {k: (_cara(v) if k in ("data", "meta", "page") else
+                    f"lista({len(v)})" if isinstance(v, list) else type(v).__name__) for k, v in corpo.items()}
+    return type(corpo).__name__
 
 
 def objeto(corpo: Any) -> dict:
@@ -112,6 +133,8 @@ def paginas(get: Get, caminho: str, params: dict, tamanho: int = 50, maximo: int
     for n in range(1, maximo + 1):
         corpo = _chamar(get, caminho, {**params, "page[size]": str(tamanho), "page[number]": str(n)})
         itens = dados(corpo)
+        if n == 1:
+            FORMATOS[caminho.rsplit("/", 1)[-1] + "".join(f"[{v}]" for k, v in params.items() if k == "filter[status]")] = _cara(corpo)
         yield from itens
         meta = (corpo.get("meta") or {}).get("page") if isinstance(corpo, dict) else None
         if isinstance(meta, dict) and meta.get("last") not in (None, ""):

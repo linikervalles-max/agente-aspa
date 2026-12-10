@@ -129,6 +129,8 @@ class Rotina:
                 clis = s.coletar_clientes(self.get, entre=self.atender_fila)
                 self.banco.gravar_clientes(clis, completo=True)
                 cont = {"profissionais": len(profs), "clientes": len(clis)}
+            if not all(cont.values()):  # algo veio vazio: guarda a "cara" das respostas (sem valores)
+                cont["formatos"] = {k: v for k, v in s.FORMATOS.items()}
             self.banco.registrar(tipo, inicio, True, contagens=cont)
             log.info("%s ok: %s", tipo, cont)
         except Exception as e:
