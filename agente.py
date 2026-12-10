@@ -491,6 +491,9 @@ class AgenteAspa:
         """Consulta o Asaas e guarda a lista (com ids e links) no context. Devolve o texto para o modelo."""
         cob = ctx.setdefault("cobranca", {})
         doc = asaas.so_digitos(documento)
+        if not asaas.documento_valido(doc) and cob.get("doc_informado"):
+            # o modelo so ve o CPF mascarado nas mensagens antigas: usa o ultimo que o cliente mandou
+            doc = cob["doc_informado"]
         tentados = cob.setdefault("documentos", [])
         if doc[-4:] not in tentados:
             tentados.append(doc[-4:])
@@ -574,6 +577,8 @@ class AgenteAspa:
             blocos = [{"type": "text", "text": "[O cliente mandou um ÁUDIO. Transcrição automática, pode ter "
                        "pequenos erros; responda normalmente, sem comentar que era áudio:] " + transcrito}]
             texto_hist = f"[áudio] {transcrito}"
+        for achado in asaas.documentos_no_texto(" ".join([texto_hist, *(corpo.get("_em_paralelo") or [])])):
+            ctx.setdefault("cobranca", {})["doc_informado"] = achado  # guardado so no context, fora do historico
         texto_hist = asaas.mascarar_documentos(texto_hist)
         ctx["_ultimo_cliente"] = texto_hist
         cep = achar_cep(message.get("text") or "")

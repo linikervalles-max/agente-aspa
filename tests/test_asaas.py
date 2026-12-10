@@ -282,3 +282,15 @@ def test_rotas_de_diagnostico(monkeypatch):
     assert cli.get("/diagnostico").json()["asaas"]["ligado"] is True
     assert cli.get("/teste-asaas").status_code == 401
     assert cli.get("/teste-asaas?cpf=" + CPF, auth=("x", "s3")).json()["cadastros"] == []
+
+
+def test_cpf_em_mensagem_anterior_vale_mesmo_mascarado():
+    falso = AsaasFalso()
+    ag = agente([dec(["Anotado! E o que precisa?"]),
+                 dec([], acao="buscar", cpf="529.***.***-25"),
+                 dec(["Segue:"], acao="enviar", numero=1, forma="pix")], falso)
+    ctx = ag.processar(corpo(f"meu cpf é {CPF}"))["context"]
+    assert "52998224725" not in json.dumps(ctx["historico"])
+    saida = ag.processar(corpo("me manda o pix do boleto", ctx))
+    assert falso.buscas == [("52998224725", WHATS)]
+    assert [m["text"] for m in saida["messages"]] == ["Segue:", PIX]

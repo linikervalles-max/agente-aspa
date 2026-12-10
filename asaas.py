@@ -86,6 +86,11 @@ def documento_valido(doc: str) -> bool:
 _DOC = re.compile(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}|\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}")
 
 
+def documentos_no_texto(texto: str) -> list[str]:
+    """CPFs/CNPJs validos escritos no texto, so digitos."""
+    return [d for d in (so_digitos(m.group(0)) for m in _DOC.finditer(texto or "")) if documento_valido(d)]
+
+
 def mascarar_documentos(texto: str) -> str:
     """Esconde CPF/CNPJ validos no texto guardado (historico e painel): 123.***.***-00."""
     def troca(m: re.Match) -> str:
