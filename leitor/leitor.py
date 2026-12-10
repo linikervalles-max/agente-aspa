@@ -111,7 +111,8 @@ def _situacao() -> dict:
     if not _ROTINA:
         return {}
     try:
-        return {"rodando_agora": _ROTINA.estado.get("rodando"), **_ROTINA.banco.situacao()}
+        return {"rodando_agora": _ROTINA.estado.get("rodando"), "login": _ROTINA.estado.get("login", "ok"),
+                **_ROTINA.banco.situacao()}
     except Exception as e:
         return {"erro_banco": type(e).__name__}
 
@@ -174,7 +175,7 @@ class _Pagina(BaseHTTPRequestHandler):
                       "bloqueadas": len(_ULTIMO.get("bloqueadas") or []), "painel_senha_configurada": bool(senha)}
             if _ROTINA:
                 sit = _situacao()
-                resumo = {"modo": "sincronizar", "rodando_agora": sit.get("rodando_agora"),
+                resumo = {"modo": "sincronizar", "rodando_agora": sit.get("rodando_agora"), "login": sit.get("login"),
                           "agenda": sit.get("conexao_agenda"), "profissionais": sit.get("conexao_profissionais"),
                           "clientes": sit.get("conexao_clientes"), "ultimas": (sit.get("execucoes") or [])[:4],
                           "erro_banco": sit.get("erro_banco")}

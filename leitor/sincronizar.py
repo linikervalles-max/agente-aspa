@@ -448,7 +448,8 @@ class Banco:
             con.execute("DELETE FROM conexao_agenda WHERE data IS NULL OR data >= %s", (hoje,))
             con.execute("DELETE FROM conexao_agenda WHERE data < %s", (hoje - timedelta(days=2),))
             for l in linhas:
-                if l["data"] and l["data"] > fim.isoformat():
+                # so o que ocupa agenda de hoje em diante (Pendentes traz tambem pagamentos antigos)
+                if not l["data"] or l["data"] > fim.isoformat() or l["data"] < hoje.isoformat():
                     continue
                 con.execute(
                     """INSERT INTO conexao_agenda (os_id, codigo, data, hora, inicio, turnos, status, aba,

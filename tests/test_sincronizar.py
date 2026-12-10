@@ -321,3 +321,36 @@ def test_gravacao_no_postgres(pg_url):
     sit = banco.situacao()
     assert sit["conexao_agenda"] == 2 and sit["execucoes"][0]["tipo"] == "agenda"
     assert banco.ultima_ok("agenda") is not None and banco.ultima_ok("cadastro") is None
+
+
+def test_para_depois_de_3_falhas_de_login():
+    class LoginFalhou(RuntimeError):
+        pass
+
+    tentativas = []
+
+    def abrir():
+        tentativas.append(1)
+        raise LoginFalhou("senha")
+
+    relogio = [datetime(2026, 12, 10, 10, 0, tzinfo=BR)]
+    banco = BancoFalso()
+    r = Rotina(banco, abrir, agora=lambda: relogio[0])
+    for _ in range(12):
+        r.passo()
+        relogio[0] += timedelta(hours=3)
+    assert r.falhas_login == 3 and len(tentativas) == 3
+    assert "PARADO" in r.estado["login"]
+
+
+def test_agenda_ignora_pendentes_antigos(pg_url):
+    banco = s.Banco(pg_url)
+    banco.criar()
+    velho = s.linha_agenda(_os(900, 2, data="2026-10-01"), 2)
+    novo = s.linha_agenda(_os(901, 2, data="2026-12-12"), 2)
+    velho.pop("_turnos"); novo.pop("_turnos")
+    banco.gravar_agenda([velho, novo], {}, HOJE, 30)
+    import psycopg
+    with psycopg.connect(pg_url) as con:
+        ids = [r[0] for r in con.execute("SELECT os_id FROM conexao_agenda WHERE os_id >= 900")]
+    assert ids == [901]

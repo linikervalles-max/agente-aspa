@@ -50,6 +50,7 @@ class Rotina:
         self.estado: dict[str, Any] = {"rodando": None}
         self._negativos: dict[str, float] = {}
         self._consultas: list[float] = []
+        self.falhas_login = 0
 
     # ------------------------------------------------------------------ sessao
     def _entrar(self) -> None:
@@ -92,7 +93,7 @@ class Rotina:
 
     def cadastro_devido(self, agora: datetime) -> bool:
         t = self.tentou.get("cadastro")
-        if t and agora - t < timedelta(minutes=30):
+        if t and agora - t < timedelta(minutes=30 if not self.falhas_login else 60 * self.falhas_login):
             return False
         ult = self.banco.ultima_ok("cadastro")
         return ult is None or ult < self._marco_carga(agora)
@@ -101,13 +102,20 @@ class Rotina:
         t = self.tentou.get("agenda")
         if t is None:
             return True
+        if self.falhas_login and agora - t < timedelta(minutes=60 * self.falhas_login):
+            return False  # depois de falha de login, espera mais antes de tentar de novo
         minutos = self.min_agenda if self.no_horario(agora) else self.min_agenda_fora
         return agora - t >= timedelta(minutes=minutos)
 
     def passo(self) -> None:
+        if self.falhas_login >= 3:
+            return  # para de tentar: senha errada repetida pode bloquear o usuario no Conexao
         agora = self.agora()
         if self.cadastro_devido(agora):
+            antes = self.falhas_login
             self.rodar("cadastro")
+            if self.falhas_login > antes:
+                return  # login falhou: nao tenta de novo logo em seguida
             agora = self.agora()
         if self.agenda_devida(agora):
             self.rodar("agenda")
@@ -136,6 +144,7 @@ class Rotina:
             if not all(cont.values()):  # algo veio vazio: guarda a "cara" das respostas (sem valores)
                 cont["formatos"] = {k: v for k, v in s.FORMATOS.items()}
             self.banco.registrar(tipo, inicio, True, contagens=cont)
+            self.falhas_login = 0
             log.info("%s ok: %s", tipo, cont)
         except Exception as e:
             erro = f"{type(e).__name__}: {str(e)[:500]}"
@@ -146,6 +155,10 @@ class Rotina:
                 log.exception("nem consegui registrar a falha")
             if isinstance(e, s.SessaoCaiu):
                 self._sair()
+            if type(e).__name__ == "LoginFalhou":
+                self.falhas_login += 1
+                self.estado["login"] = (f"falhou {self.falhas_login}x" + (
+                    "; PARADO ate novo deploy (confira CONEXAO_USUARIO/CONEXAO_SENHA)" if self.falhas_login >= 3 else ""))
         finally:
             self.estado["rodando"] = None
 
@@ -191,6 +204,13 @@ class Rotina:
 
     def laco(self, parar: threading.Event | None = None) -> None:
         self.banco.criar()
+        # no deploy o Railway deixa o servico antigo de pe por um tempo: espera ele sair antes de
+        # entrar no Conexao, para nao ter duas sessoes do mesmo usuario ao mesmo tempo
+        espera = _env_int("CONEXAO_ESPERA_INICIO", 120)
+        if espera > 0:
+            self.estado["rodando"] = f"aguardando {espera}s apos o deploy"
+            time.sleep(espera)
+            self.estado["rodando"] = None
         while not (parar and parar.is_set()):
             try:
                 self.passo()
