@@ -372,3 +372,12 @@ def test_agenda_ignora_pendentes_antigos(pg_url):
     with psycopg.connect(pg_url) as con:
         ids = [r[0] for r in con.execute("SELECT os_id FROM conexao_agenda WHERE os_id >= 900")]
     assert ids == [901]
+
+
+def test_agenda_so_das_7_as_20(monkeypatch):
+    monkeypatch.setattr(s.time, "sleep", lambda *_: None)
+    r = Rotina(BancoFalso(), lambda: (ApiFalsa(), lambda: None))
+    assert not r.agenda_devida(datetime(2026, 12, 10, 20, 30, tzinfo=BR))
+    assert not r.agenda_devida(datetime(2026, 12, 11, 6, 59, tzinfo=BR))
+    assert r.agenda_devida(datetime(2026, 12, 11, 7, 0, tzinfo=BR))
+    assert r.agenda_devida(datetime(2026, 12, 12, 10, 0, tzinfo=BR))  # sabado tambem

@@ -113,7 +113,7 @@ No Railway: novo serviço a partir deste repositório, branch `leitor-conexao`, 
 
 Fase 2 (padrão, `CONEXAO_MODO=sincronizar`): copia para o Postgres, só com GET na API do Conexão:
 - `conexao_agenda`: atendimentos de hoje até +30 dias das abas Programados, Previstos e Pendentes.
-  De hora em hora (pedido do Dé; `CONEXAO_MIN_AGENDA` muda).
+  De hora em hora das 7h às 20h (Brasília), todos os dias; nada de 20h às 7h (pedido do Dé).
 - `conexao_profissionais` (disponibilidade semanal, ausências, preferência, habilidades, fumante,
   medo de animais, bairro/cidade, observações) e `conexao_clientes` (telefones, tipo, aceita
   fumante, animais, locais de atendimento): carga completa toda madrugada às 3h (e logo ao subir,

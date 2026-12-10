@@ -233,3 +233,15 @@ def test_rua_anonimizada():
     assert cx.rua_anonimizada("Av. Afonso Pena, 1000") == "Av. Afo***"
     assert cx.rua_anonimizada("Alameda da Serra 50") == "Alameda da ***"
     assert cx.rua_anonimizada("") == "" and "123" not in cx.rua_anonimizada("Rua 123")
+
+
+def test_agenda_fresca_de_dia_e_de_noite():
+    def br(d, h, m=0):
+        return datetime(2026, 12, d, h, m, tzinfo=cx.BRT)
+    assert cx.agenda_fresca(br(10, 13), br(10, 14)) and not cx.agenda_fresca(br(10, 11), br(10, 14))
+    # 23h: vale a das 19h; nao vale a das 15h
+    assert cx.agenda_fresca(br(10, 19), br(10, 23)) and not cx.agenda_fresca(br(10, 15), br(10, 23))
+    # 3h da manha e 7h20: ainda vale a das 19h da vespera
+    assert cx.agenda_fresca(br(10, 19), br(11, 3)) and cx.agenda_fresca(br(10, 19), br(11, 7, 20))
+    # 9h: precisa da leitura do dia
+    assert not cx.agenda_fresca(br(10, 19), br(11, 9))

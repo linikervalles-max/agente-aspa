@@ -5,7 +5,7 @@
   atendimentos marcados - perfil incompativel). Nunca reserva e nunca devolve nomes.
 - consultar_leitor(phone): cliente novo do dia, pede ao leitor uma consulta pontual (ate 8 s).
 
-Desliga com AGENTE_CONEXAO=0. Agenda com mais de AGENTE_CONEXAO_MAX_MIN (90) min = desatualizada.
+Desliga com AGENTE_CONEXAO=0. Agenda: ver agenda_fresca (7h-20h: 90 min; de noite: a ultima do dia).
 """
 
 from __future__ import annotations
@@ -72,10 +72,21 @@ def _ultima_agenda(con) -> datetime | None:
 
 
 def agenda_fresca(ultima: datetime | None, agora: datetime | None = None) -> bool:
+    """A agenda atualiza de hora em hora das 7h as 20h (Brasilia). Dentro desse horario vale por
+    AGENTE_CONEXAO_MAX_MIN (90) min; de noite vale a ultima atualizacao do fim do dia (depois das 18h30)."""
     if not ultima:
         return False
-    agora = agora or datetime.now(timezone.utc)
-    return agora - ultima <= timedelta(minutes=max_minutos())
+    agora = (agora or datetime.now(timezone.utc)).astimezone(BRT)
+    if 7 <= agora.hour < 20:
+        # entre 7h e 8h30 a primeira leitura do dia pode nao ter rodado: vale a do fim da noite anterior
+        if agora.hour < 8 or (agora.hour == 8 and agora.minute < 30):
+            fechou = (agora - timedelta(days=1)).replace(hour=20, minute=0, second=0, microsecond=0)
+            return ultima >= fechou - timedelta(minutes=max_minutos()) or agora - ultima <= timedelta(minutes=max_minutos())
+        return agora - ultima <= timedelta(minutes=max_minutos())
+    fechou = agora.replace(hour=20, minute=0, second=0, microsecond=0)
+    if agora.hour < 7:
+        fechou -= timedelta(days=1)
+    return ultima >= fechou - timedelta(minutes=max_minutos())
 
 
 # ------------------------------------------------------------------ cliente e agenda do telefone

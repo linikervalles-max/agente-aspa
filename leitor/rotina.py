@@ -2,7 +2,7 @@
 
 - Cadastro (profissionais + clientes): 1x por dia, a partir de CONEXAO_HORA_CARGA (3h de Brasilia).
   Na primeira vez que o servico sobe sem carga recente, roda logo.
-- Agenda: de hora em hora (CONEXAO_MIN_AGENDA=60, pedido do Dé 10/12); CONEXAO_MIN_AGENDA_FORA (60) fora de seg-sex 7h-19h.
+- Agenda: de hora em hora das 7h as 20h, todos os dias (pedido do De 10/12); nada de 20h as 7h.
 - Consulta pontual por telefone (cliente novo do dia): pedida pela pagina /cliente, atendida
   entre uma pagina e outra das cargas, com limite de 10 s para quem pediu.
 """
@@ -100,6 +100,9 @@ class Rotina:
         return ult is None or ult < self._marco_carga(agora)
 
     def agenda_devida(self, agora: datetime) -> bool:
+        # so das 7h as 20h (pedido do De 10/12); de noite nao consulta (a carga das 3h continua)
+        if not (_env_int("CONEXAO_AGENDA_INICIO", 7) <= agora.hour < _env_int("CONEXAO_AGENDA_FIM", 20)):
+            return False
         t = self.tentou.get("agenda")
         if t is None:
             return True
