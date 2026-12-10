@@ -343,6 +343,24 @@ def test_para_depois_de_3_falhas_de_login():
     assert "PARADO" in r.estado["login"]
 
 
+def test_falha_de_login_segura_cadastro_e_agenda():
+    class LoginFalhou(RuntimeError):
+        pass
+
+    tentativas = []
+
+    def abrir():
+        tentativas.append(1)
+        raise LoginFalhou("x")
+
+    relogio = [datetime(2026, 12, 10, 10, 0, tzinfo=BR)]
+    r = Rotina(BancoFalso(), abrir, agora=lambda: relogio[0])
+    for _ in range(6):  # 6 passos em 1 minuto: so 1 tentativa
+        r.passo()
+        relogio[0] += timedelta(seconds=10)
+    assert len(tentativas) == 1
+
+
 def test_agenda_ignora_pendentes_antigos(pg_url):
     banco = s.Banco(pg_url)
     banco.criar()

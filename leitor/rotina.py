@@ -51,6 +51,7 @@ class Rotina:
         self._negativos: dict[str, float] = {}
         self._consultas: list[float] = []
         self.falhas_login = 0
+        self.ultima_falha: datetime | None = None
 
     # ------------------------------------------------------------------ sessao
     def _entrar(self) -> None:
@@ -111,6 +112,10 @@ class Rotina:
         if self.falhas_login >= 3:
             return  # para de tentar: senha errada repetida pode bloquear o usuario no Conexao
         agora = self.agora()
+        if self.falhas_login and self.ultima_falha and \
+                agora - self.ultima_falha < timedelta(minutes=60 * self.falhas_login):
+            self.atender_fila()
+            return  # depois de falha de login, nenhuma rotina tenta entrar antes de 1h (2h na 2a)
         if self.cadastro_devido(agora):
             antes = self.falhas_login
             self.rodar("cadastro")
@@ -157,6 +162,7 @@ class Rotina:
                 self._sair()
             if type(e).__name__ == "LoginFalhou":
                 self.falhas_login += 1
+                self.ultima_falha = self.agora()
                 self.estado["login"] = (f"falhou {self.falhas_login}x" + (
                     "; PARADO ate novo deploy (confira CONEXAO_USUARIO/CONEXAO_SENHA)" if self.falhas_login >= 3 else ""))
         finally:
@@ -204,6 +210,13 @@ class Rotina:
 
     def laco(self, parar: threading.Event | None = None) -> None:
         self.banco.criar()
+        try:  # falhas de login de antes do deploy continuam valendo (o deploy nao zera a espera)
+            n, quando = self.banco.falhas_login_recentes()
+            if n:
+                self.falhas_login, self.ultima_falha = min(n, 3), quando
+                self.estado["login"] = f"falhou {n}x antes do deploy" + ("; PARADO" if n >= 3 else "")
+        except Exception:
+            log.exception("nao li as falhas de login anteriores")
         # no deploy o Railway deixa o servico antigo de pe por um tempo: espera ele sair antes de
         # entrar no Conexao, para nao ter duas sessoes do mesmo usuario ao mesmo tempo
         espera = _env_int("CONEXAO_ESPERA_INICIO", 120)

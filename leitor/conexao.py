@@ -163,11 +163,25 @@ class Conexao:
                     raise LoginFalhou("o login nao passou (usuario/senha ou codigo)"
                                       + (f"; a tela disse: {aviso[:150]}" if aviso else "")
                                       + (f"; resposta: {', '.join(status)}" if status else "; sem resposta do login")
-                                      + ("; apareceu captcha" if captcha else ""))
+                                      + ("; apareceu captcha" if captcha else "")
+                                      + self._pistas_login())
             p.wait_for_load_state("networkidle", timeout=30000)
         finally:
             self.em_login = False
         self.reg.eventos.append("login ok")
+
+    def _pistas_login(self) -> str:
+        """O que ajuda a entender a falha, sem dados: requisicoes barradas pela trava e o texto da tela."""
+        pistas = ""
+        barradas = [f"{b['metodo']} {b['caminho'][:60]}" for b in self.reg.bloqueadas if b.get("tela") == "login"][-3:]
+        if barradas:
+            pistas += "; barradas: " + ", ".join(barradas)
+        try:
+            texto = " ".join(self.pagina.locator("body").inner_text(timeout=2000).split())
+            pistas += f"; tela: {texto[:160]}"
+        except Exception:
+            pass
+        return pistas
 
     # ------------------------------------------------------------------ navegacao segura
     def ir(self, rota: str, tela: str) -> None:

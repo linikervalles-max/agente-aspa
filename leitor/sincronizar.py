@@ -527,6 +527,18 @@ class Banco:
                             "OR COALESCE((contagens->>'clientes')::int, 0) > 0)", (tipo,)).fetchone()
         return r[0] if r else None
 
+    def falhas_login_recentes(self, horas: int = 6) -> tuple[int, datetime | None]:
+        """Falhas de login seguidas mais recentes (ultimas `horas`) e quando foi a ultima."""
+        with self._con() as con:
+            linhas = con.execute("SELECT ok, erro, fim FROM conexao_execucoes WHERE fim > now() - %s * interval '1 hour' "
+                                 "ORDER BY fim DESC LIMIT 10", (horas,)).fetchall()
+        n = 0
+        for ok, erro, _ in linhas:
+            if ok or not (erro or "").startswith("LoginFalhou"):
+                break
+            n += 1
+        return n, (linhas[0][2] if n else None)
+
     def situacao(self) -> dict:
         """Para a pagina /resumo: so contagens e horarios (nenhum dado pessoal)."""
         with self._con() as con:
