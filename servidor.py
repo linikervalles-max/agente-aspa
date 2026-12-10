@@ -146,6 +146,9 @@ def _processar_em_fila(corpo: dict, diag: dict | None = None) -> dict:
     if not isinstance(meu, dict):
         return saida
     novas = meu.pop("_novas", [])
+    diag_asaas = meu.pop("_diag_asaas", None)
+    if diag is not None and diag_asaas:
+        diag["consulta_asaas"] = diag_asaas
     if diag is not None and meu.get("_area_nova"):
         area = meu.get("area") or {}
         diag["consulta_cep"] = {"resultado": area.get("resultado"), "cidade": area.get("cidade"),
@@ -216,7 +219,15 @@ def teste_cep(cep: str) -> dict:
 
 @app.get("/diagnostico")
 def diagnostico() -> dict:
-    return {"modo": MODO, "token_configurado": bool(TOKEN), "ultimas_chamadas": list(_ULTIMAS)}
+    return {"modo": MODO, "token_configurado": bool(TOKEN), "asaas": asaas.diagnostico(),
+            "ultimas_chamadas": list(_ULTIMAS)}
+
+
+@app.get("/teste-asaas")
+def teste_asaas(request: Request, cpf: str = "") -> dict:
+    """Confere a chave do Asaas e, com ?cpf=, o cadastro (pede a senha do painel)."""
+    _checar_painel(request)
+    return asaas.diagnostico(cpf)
 
 
 @app.post("/aspa")

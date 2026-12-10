@@ -497,6 +497,8 @@ class AgenteAspa:
         if len(tentados) > MAX_TENTATIVAS_DOC:
             return "resultado nao_confere (tentativas demais nesta conversa)."
         r = self.cobrancas.buscar_cobrancas(doc, phone)
+        ctx["_diag_asaas"] = {**(ctx.get("_diag_asaas") or {}), "resultado": r.get("resultado"), "cobrancas": len(r.get("cobrancas") or []),
+                              "notas": None if r.get("notas") is None else len(r["notas"])}
         if r.get("resultado") != "ok":
             cob.pop("lista", None)
             cob.pop("notas", None)
@@ -603,6 +605,8 @@ class AgenteAspa:
                 resultado = self.mapas(consulta, cidade) or "Google Maps indisponível agora: responda sem ele."
                 decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo, resultado))
             pedido_cob = decisao.get("consulta_cobranca") or {}
+            if pedido_cob.get("acao"):
+                ctx["_diag_asaas"] = {"modelo_pediu": pedido_cob.get("acao"), "ligado": asaas.ligado()}
             if pedido_cob.get("acao") == "buscar" and asaas.ligado():
                 resultado_cob = self._buscar_cobrancas(ctx, phone, pedido_cob.get("cpf_cnpj") or "")
                 decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo,
@@ -622,6 +626,8 @@ class AgenteAspa:
         pedido_cob = decisao.get("consulta_cobranca") or {}
         if pedido_cob.get("acao") == "enviar" and asaas.ligado():
             codigos = self._codigos_cobranca(ctx, pedido_cob)
+            ctx["_diag_asaas"] = {**(ctx.get("_diag_asaas") or {}), "enviar": pedido_cob.get("forma"),
+                                  "enviou_codigo": bool(codigos)}
             if codigos:
                 textos = textos[:1] + codigos  # o codigo vai sozinho, numa mensagem so dele
             else:

@@ -178,3 +178,47 @@ def linha_digitavel(cobranca_id: str) -> str:
 
 def pix_copia_e_cola(cobranca_id: str) -> str:
     return _get(f"/payments/{cobranca_id}/pixQrCode").get("payload") or ""
+
+
+def diagnostico(documento: str = "") -> dict[str, Any]:
+    """Para conferir a configuracao sem expor dados: mostra se a chave funciona e, com um
+    CPF/CNPJ, quantos cadastros e cobrancas existem por status e o final dos telefones."""
+    amb = _ambiente()
+    chave = _chave()
+    info: dict[str, Any] = {
+        "ambiente": amb,
+        "chave_configurada": bool(chave),
+        "chave_e_do_ambiente": chave.startswith(PREFIXOS[amb]) if chave else False,
+        "ligado": ligado(),
+    }
+    if not info["ligado"]:
+        return info
+    try:
+        info["clientes_na_conta"] = _get("/customers", {"limit": 1}).get("totalCount")
+    except Exception as e:  # noqa: BLE001
+        info["erro_ao_acessar"] = str(e)[:200]
+        return info
+    doc = so_digitos(documento)
+    if doc:
+        info["documento_valido"] = documento_valido(doc)
+        try:
+            clientes = _get("/customers", {"cpfCnpj": doc, "limit": 10}).get("data", [])
+            info["cadastros"] = []
+            for c in clientes:
+                por_status: dict[str, int] = {}
+                for p in _get("/payments", {"customer": c["id"], "limit": 100}).get("data", []):
+                    por_status[p.get("status", "?")] = por_status.get(p.get("status", "?"), 0) + 1
+                try:
+                    notas = _get("/invoices", {"customer": c["id"], "limit": 100}).get("totalCount")
+                except Exception as e:  # noqa: BLE001
+                    notas = f"erro: {str(e)[:80]}"
+                info["cadastros"].append({
+                    "removido": bool(c.get("deleted")),
+                    "celular_final": so_digitos(c.get("mobilePhone") or "")[-4:],
+                    "telefone_final": so_digitos(c.get("phone") or "")[-4:],
+                    "cobrancas_por_status": por_status,
+                    "notas_fiscais": notas,
+                })
+        except Exception as e:  # noqa: BLE001
+            info["erro_na_consulta"] = str(e)[:200]
+    return info
