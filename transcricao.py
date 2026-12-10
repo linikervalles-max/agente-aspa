@@ -21,14 +21,35 @@ TEMPO_S = float(os.environ.get("TRANSCRICAO_TEMPO_S", "12"))
 MAX_BYTES = 20 * 1024 * 1024
 
 
+ULTIMO: dict = {}  # resultado da ultima tentativa, mostrado no /diagnostico (sem conteudo do audio)
+
+
 def ligada() -> bool:
     return bool(os.environ.get("TRANSCRICAO_CHAVE"))
 
 
+def situacao() -> dict:
+    """Para o /saude: ligada? chave aceita pelo provedor? (consulta a lista de modelos, sem custo)."""
+    chave = os.environ.get("TRANSCRICAO_CHAVE", "")
+    provedor = os.environ.get("TRANSCRICAO_PROVEDOR", "groq").lower()
+    if not chave:
+        return {"transcricao": "desligada (sem TRANSCRICAO_CHAVE)"}
+    endpoint = PROVEDORES.get(provedor, PROVEDORES["groq"])[0].rsplit("/audio/", 1)[0] + "/models"
+    try:
+        r = httpx.get(endpoint, timeout=8, headers={"Authorization": f"Bearer {chave.strip()}"})
+        estado = "chave OK" if r.status_code == 200 else f"chave RECUSADA (HTTP {r.status_code})"
+    except Exception as e:  # noqa: BLE001
+        estado = f"sem conexao com o provedor ({type(e).__name__})"
+    return {"transcricao": f"ligada ({provedor}), {estado}"}
+
+
 def transcrever(url: str, baixar=None, enviar=None) -> str:
     """Texto do audio, ou "" se nao deu."""
-    chave = os.environ.get("TRANSCRICAO_CHAVE", "")
+    chave = os.environ.get("TRANSCRICAO_CHAVE", "").strip()
+    ULTIMO.clear()
+    ULTIMO["tinha_link_do_audio"] = bool(url)
     if not chave or not url:
+        ULTIMO["resultado"] = "sem chave" if not chave else "Aspa nao mandou link do audio"
         return ""
     provedor = os.environ.get("TRANSCRICAO_PROVEDOR", "groq").lower()
     endpoint, modelo = PROVEDORES.get(provedor, PROVEDORES["groq"])
@@ -40,15 +61,26 @@ def transcrever(url: str, baixar=None, enviar=None) -> str:
             r = httpx.get(url, timeout=TEMPO_S, follow_redirects=True)
             r.raise_for_status()
             dados = r.content
+        ULTIMO["bytes_baixados"] = len(dados or b"")
         if not dados or len(dados) > MAX_BYTES:
+            ULTIMO["resultado"] = "audio vazio ou grande demais"
             return ""
         if enviar:
-            return (enviar(dados, modelo) or "").strip()
+            texto = (enviar(dados, modelo) or "").strip()
+            ULTIMO["resultado"] = "transcrito" if texto else "provedor devolveu vazio"
+            return texto
         r = httpx.post(endpoint, timeout=TEMPO_S, headers={"Authorization": f"Bearer {chave}"},
                        files={"file": ("audio.ogg", dados, "audio/ogg")},
                        data={"model": modelo, "language": "pt", "response_format": "json"})
         r.raise_for_status()
-        return (r.json().get("text") or "").strip()
-    except Exception:
+        texto = (r.json().get("text") or "").strip()
+        ULTIMO["resultado"] = "transcrito" if texto else "provedor devolveu vazio"
+        return texto
+    except httpx.HTTPStatusError as e:
+        ULTIMO["resultado"] = f"erro HTTP {e.response.status_code} em {e.request.url.host}"
+        log.warning("falha ao transcrever audio (%s)", provedor)
+        return ""
+    except Exception as e:  # noqa: BLE001
+        ULTIMO["resultado"] = f"falha: {type(e).__name__}"
         log.warning("falha ao transcrever audio (%s)", provedor)
         return ""

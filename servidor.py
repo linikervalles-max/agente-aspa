@@ -32,6 +32,7 @@ from fastapi.responses import HTMLResponse
 
 import asaas
 import registro
+import transcricao
 from fastapi.concurrency import run_in_threadpool
 
 from area import achar_cep, verificar_cep
@@ -335,6 +336,7 @@ def arte(nome: str):
 @app.get("/diagnostico")
 def diagnostico() -> dict:
     return {"modo": MODO, "token_configurado": bool(TOKEN), "asaas": asaas.diagnostico(),
+            **transcricao.situacao(), "ultimo_audio": dict(transcricao.ULTIMO) or "nenhum áudio desde o último deploy",
             "historicos_recebidos": list(_HISTORICOS), "historicos_no_banco": _historicos_no_banco(), "ultimas_chamadas": list(_ULTIMAS)}
 
 
