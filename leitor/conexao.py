@@ -157,8 +157,13 @@ class Conexao:
                                           "[role=alert], .invalid-feedback, .snackbar, simple-snack-bar").first.inner_text(timeout=2000)
                     except Exception:
                         pass
+                    status = [f"{r.get('metodo')} {r.get('caminho')} {r.get('status')}" for r in self.reg.respostas
+                              if r.get("tela") == "login" and r.get("metodo") != "GET"][-2:]
+                    captcha = p.locator("iframe[src*=captcha], iframe[src*=recaptcha], .g-recaptcha, .h-captcha").count()
                     raise LoginFalhou("o login nao passou (usuario/senha ou codigo)"
-                                      + (f"; a tela disse: {aviso[:150]}" if aviso else ""))
+                                      + (f"; a tela disse: {aviso[:150]}" if aviso else "")
+                                      + (f"; resposta: {', '.join(status)}" if status else "; sem resposta do login")
+                                      + ("; apareceu captcha" if captcha else ""))
             p.wait_for_load_state("networkidle", timeout=30000)
         finally:
             self.em_login = False
