@@ -106,6 +106,8 @@ def _juntar(atual: dict, meu: dict, novas: list[dict]) -> dict:
     pedido = dict(atual.get("pedido") or {})
     pedido.update({k: v for k, v in (meu.get("pedido") or {}).items() if v not in (None, "", [], {})})
     final["pedido"] = pedido
+    if meu.get("cliente_nome"):
+        final["cliente_nome"] = meu["cliente_nome"]
     if meu.get("_area_nova") and meu.get("area"):  # so a chamada que consultou o CEP troca a area
         final["area"] = meu["area"]
     if meu.get("transferido") and not atual.get("transferido"):

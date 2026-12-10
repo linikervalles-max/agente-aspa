@@ -309,3 +309,14 @@ def test_chave_pix_vai_sozinha():
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("como pago?"))
     textos = [m["text"] for m in out["messages"]]
     assert textos[-1] == "896c1503-a323-4ad9-9d6c-b7367f7da6ae" and "896c" not in textos[0]
+
+
+def test_nome_guardado_nao_pergunta_de_novo():
+    import time
+    velho = {"v": 1, "phone": "5531999990000", "historico": [{"de": "cliente", "texto": "oi"}],
+             "pedido": {"nome": "Carla"}, "transferido": "orcamento", "ultima_em": time.time() - 13 * 3600}
+    cli = ClienteFalso([decisao(["Oi, Carla! Tudo bem?"])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("oi", context=velho))
+    enviado = json.dumps(cli.chamadas[0]["messages"], ensure_ascii=False)
+    assert "JÁ É CONHECIDO" in enviado and "Carla" in enviado
+    assert out["context"]["cliente_nome"] == "Carla"

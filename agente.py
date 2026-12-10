@@ -259,6 +259,12 @@ def ler_contexto(bruto: Any, phone: str) -> dict[str, Any]:
     return _contexto_inicial(phone)
 
 
+def _nome_conhecido(ctx: dict[str, Any]) -> str:
+    """Nome do cliente guardado: desta conversa, salvo de antes, ou do atendimento anterior."""
+    return ((ctx.get("pedido") or {}).get("nome") or ctx.get("cliente_nome")
+            or ((ctx.get("anterior") or {}).get("pedido") or {}).get("nome") or "").strip()
+
+
 def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -> dict[str, Any]:
     """Zera o historico se a conversa anterior foi transferida ou esta parada ha muito
     tempo. Guarda so um resumo do atendimento anterior, para o agente saber o contexto."""
@@ -269,6 +275,8 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
     if not (transferida_ha_tempo or parada):
         return ctx
     novo = _contexto_inicial(phone)
+    if _nome_conhecido(ctx):
+        novo["cliente_nome"] = _nome_conhecido(ctx)
     if ctx.get("historico"):
         novo["anterior"] = {
             "terminou": "transferida para a equipe" if ctx.get("transferido") else "parada",
@@ -332,9 +340,16 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                    "Aqui responda SÓ ao que a mensagem mais nova traz de novo (outra pergunta, outro dado). "
                    "Não cumprimente, não repita nem responda de novo as anteriores. Se a mais nova não "
                    "traz nada novo, responda só com uma frase curta e natural.\n")
+    nome = _nome_conhecido(ctx)
     if not ctx["historico"] and not paralelas:
-        estado += "Esta é a PRIMEIRA mensagem da conversa: cumprimente e pergunte como a pessoa gostaria de ser chamada (se ela ainda não disse o nome).\n"
+        if nome:
+            estado += (f"PRIMEIRA mensagem desta conversa, mas o cliente JÁ É CONHECIDO: o nome dele é {nome}. "
+                       "Cumprimente usando o nome e NÃO pergunte como ele gostaria de ser chamado.\n")
+        else:
+            estado += "PRIMEIRO contato deste cliente: cumprimente e pergunte como a pessoa gostaria de ser chamada (se ela ainda não disse o nome).\n"
     else:
+        if nome:
+            estado += f"Nome do cliente: {nome} (já sabido; nunca pergunte de novo).\n"
         estado += "Conversa em andamento: NÃO cumprimente de novo, não diga oi/boa tarde.\n"
     if ctx.get("transferido"):
         estado += (f"ATENÇÃO: esta conversa já foi encaminhada à equipe ({ctx['transferido']}). "
@@ -621,6 +636,8 @@ class AgenteAspa:
         ctx["_novas"] = ctx["historico"][-(len(textos) + 1):]
         ctx["historico"] = ctx["historico"][-MAX_HISTORICO:]
         ctx["pedido"] = decisao.get("pedido") or ctx["pedido"]
+        if (ctx["pedido"].get("nome") or "").strip():
+            ctx["cliente_nome"] = ctx["pedido"]["nome"].strip()
 
         saida: dict[str, Any] = {"context": ctx, "messages": [{"text": t} for t in textos]}
         destino = decisao.get("destino", "continuar")
