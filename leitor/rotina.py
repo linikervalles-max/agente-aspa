@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
@@ -127,6 +128,9 @@ class Rotina:
                 profs = s.coletar_profissionais(self.get, hoje, entre=self.atender_fila)
                 self.banco.gravar_profissionais(profs)
                 clis = s.coletar_clientes(self.get, entre=self.atender_fila)
+                if not clis or not profs:  # lista vazia e erro de leitura, nao "zero clientes": tenta de novo em 30 min
+                    raise s.FalhaLeitura(f"lista vazia (profissionais {len(profs)}, clientes {len(clis)}); formatos: "
+                                         + json.dumps(s.FORMATOS, ensure_ascii=False)[:250])
                 self.banco.gravar_clientes(clis, completo=True)
                 cont = {"profissionais": len(profs), "clientes": len(clis)}
             if not all(cont.values()):  # algo veio vazio: guarda a "cara" das respostas (sem valores)
@@ -134,7 +138,7 @@ class Rotina:
             self.banco.registrar(tipo, inicio, True, contagens=cont)
             log.info("%s ok: %s", tipo, cont)
         except Exception as e:
-            erro = f"{type(e).__name__}: {str(e)[:200]}"
+            erro = f"{type(e).__name__}: {str(e)[:500]}"
             log.warning("%s falhou: %s", tipo, erro)
             try:
                 self.banco.registrar(tipo, inicio, False, erro)

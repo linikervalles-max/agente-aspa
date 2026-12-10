@@ -517,7 +517,7 @@ class Banco:
     def registrar(self, tipo: str, inicio: datetime, ok: bool, erro: str = "", contagens: dict | None = None) -> None:
         with self._con() as con:
             con.execute("INSERT INTO conexao_execucoes (tipo, inicio, ok, erro, contagens) VALUES (%s,%s,%s,%s,%s::jsonb)",
-                        (tipo, inicio, ok, erro[:300] or None, json.dumps(contagens or {})))
+                        (tipo, inicio, ok, erro[:600] or None, json.dumps(contagens or {})))
             con.execute("DELETE FROM conexao_execucoes WHERE fim < now() - interval '30 days'")
 
     def ultima_ok(self, tipo: str) -> datetime | None:
