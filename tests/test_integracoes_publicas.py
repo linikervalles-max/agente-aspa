@@ -108,3 +108,33 @@ def test_clicksign_monta_envelope_em_rascunho(monkeypatch):
     clicksign.enviar("env9", http=h2)
     assert [c[0] for c in h2.chamadas] == ["PATCH", "POST"] and h2.chamadas[1][1].endswith("/envelopes/env9/notifications")
     assert clicksign.status("env9", http=HttpFalso()) == "closed"
+
+
+def _docx(texto_xml: str) -> bytes:
+    import io
+    import zipfile
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("word/document.xml", texto_xml)
+    return b.getvalue()
+
+
+def test_clicksign_le_modelos_e_campos_da_conta(monkeypatch):
+    import clicksign
+    from types import SimpleNamespace
+    monkeypatch.setenv("CLICKSIGN_TOKEN", "tok")
+    monkeypatch.delenv("CLICKSIGN_MODELOS", raising=False)
+    clicksign._CACHE_MODELOS.clear()
+    xml = "<w:p><w:r><w:t>{{razao</w:t></w:r><w:r><w:t>_social}} CNPJ {{ cnpj }} {{razao_social}} {{~position_sign_1}}</w:t></w:r></w:p>"
+
+    class H:
+        def request(self, metodo, url, **kw):
+            corpo = {"data": [{"id": "uuid-1", "attributes": {"name": "Proposta empresa.docx"},
+                               "links": {"files": {"original": "https://arq/1"}}}]}
+            return SimpleNamespace(status_code=200, content=b"x", json=lambda: corpo, text="")
+
+        def get(self, url, timeout=None):
+            return SimpleNamespace(content=_docx(xml))
+
+    m = clicksign.modelos(http=H())
+    assert m == {"Proposta empresa": {"key": "uuid-1", "campos": ["razao_social", "cnpj"]}}

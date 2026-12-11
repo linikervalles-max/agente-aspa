@@ -808,13 +808,15 @@ def contratos_painel(request: Request, modelo: str = "", ok: str = "") -> HTMLRe
     aviso = f"<p style='background:#e5f4e4;padding:8px'>{html.escape(ok)}</p>" if ok else ""
     amb = "produção" if "app." in clicksign.base() else "sandbox (teste)"
     if not ms:
-        return _pagina("Contratos e propostas", aviso + f"<p>Ambiente: {amb}. Nenhum modelo em CLICKSIGN_MODELOS.</p>")
+        return _pagina("Contratos e propostas", aviso + f"<p>Ambiente: {amb}. Nenhum modelo encontrado na Clicksign. Cadastre os modelos .docx lá "
+                      "(com os campos escritos como {{nome_do_campo}}) e recarregue esta página.</p>")
     escolha = " · ".join((f"<b>{html.escape(n)}</b>" if n == modelo else
                           f"<a href='/contratos?modelo={html.escape(n)}'>{html.escape(n)}</a>") for n in ms)
     form = ""
     if modelo in ms:
         campos = "".join(f"<p><label>{html.escape(c)}<br><input name='campo:{html.escape(c)}' style='width:100%'></label></p>"
-                         for c in ms[modelo].get("campos") or [])
+                         for c in ms[modelo].get("campos") or []) or (
+            "<p><small>Não achei campos {{...}} neste modelo; ele será gerado como está.</small></p>")
         sig = "".join(
             f"<fieldset><legend>Signatário {i}{' (opcional)' if i > 1 else ''}</legend>"
             f"<input name=nome{i} placeholder='Nome completo'> <input name=email{i} placeholder='E-mail'> "
@@ -1143,7 +1145,7 @@ def _status_integracoes_publicas() -> list[tuple]:
         amb = "produção" if "app." in clicksign.base() else "sandbox"
         n = len(clicksign.modelos())
         out.append(("Clicksign", "ok" if n else "atencao", f"ligada ({amb}), {n} modelo(s)",
-                    "" if n else "Cadastrar os modelos em CLICKSIGN_MODELOS."))
+                    "" if n else "Cadastrar os modelos .docx na Clicksign (campos como {{nome_do_campo}})."))
     else:
         out.append(("Clicksign", "desligado", "desligada (sem CLICKSIGN_TOKEN)", ""))
     if not vista.ligado():

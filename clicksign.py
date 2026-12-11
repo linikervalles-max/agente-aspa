@@ -8,15 +8,19 @@ Guardamos so: modelo, primeiro nome do signatario, id do envelope e status. Os d
 Variaveis no Railway:
 - CLICKSIGN_TOKEN: access token (Clicksign > Configuracoes > API). Sem ele, tudo desligado.
 - CLICKSIGN_AMBIENTE: sandbox | producao (padrao sandbox).
-- CLICKSIGN_MODELOS: JSON {"Nome do modelo": {"key": "<uuid do modelo>", "campos": ["campo1", ...]}}.
-  Os campos sao as variaveis {{campo}} do modelo na Clicksign.
+- CLICKSIGN_MODELOS (opcional): JSON {"Nome": {"key": "<uuid>", "campos": [...]}}. Sem ela, os modelos
+  vem da propria Clicksign (GET /templates) e os campos sao lidos do .docx do modelo ({{campo}}).
 """
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
+import re
+import time
+import zipfile
 from typing import Any
 
 import httpx
@@ -39,13 +43,59 @@ def base() -> str:
     return ("https://app.clicksign.com" if amb.startswith("prod") else "https://sandbox.clicksign.com") + "/api/v3"
 
 
-def modelos() -> dict[str, dict]:
+_CACHE_MODELOS: dict[str, Any] = {}
+
+
+def campos_do_docx(conteudo: bytes) -> list[str]:
+    """Variaveis {{campo}} do .docx (o Word pode quebrar a chave em pedacos: junta o texto antes)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
+            xml = " ".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist()
+                           if n.startswith("word/") and n.endswith(".xml"))
+    except Exception:
+        return []
+    texto = re.sub(r"<[^>]+>", "", xml)
+    vistos: list[str] = []
+    for m in re.finditer(r"\{\{\s*([^{}~#/]+?)\s*\}\}", texto):
+        c = m.group(1).strip()
+        if c and c not in vistos and len(c) <= 60:
+            vistos.append(c)
+    return vistos
+
+
+def _modelos_da_conta(http=None) -> dict[str, dict]:
+    """Modelos cadastrados na Clicksign, com os campos lidos do arquivo. Guarda 10 min."""
+    if _CACHE_MODELOS.get("t", 0) > time.time() - 600:
+        return _CACHE_MODELOS["m"]
+    out: dict[str, dict] = {}
+    try:
+        for t in (_req("GET", "/templates", None, http).get("data") or [])[:50]:
+            nome = re.sub(r"\.docx?$", "", str((t.get("attributes") or {}).get("name") or t.get("id")))
+            campos: list[str] = []
+            url = ((t.get("links") or {}).get("files") or {}).get("original")
+            if url:
+                try:
+                    campos = campos_do_docx((http or httpx).get(url, timeout=TEMPO_S).content)
+                except Exception:
+                    log.warning("clicksign: nao li o arquivo do modelo %s", nome)
+            out[nome] = {"key": t.get("id"), "campos": campos}
+    except Exception as e:  # noqa: BLE001
+        log.warning("clicksign: nao listei os modelos: %s", e)
+        return _CACHE_MODELOS.get("m") or {}
+    _CACHE_MODELOS.update(t=time.time(), m=out)
+    return out
+
+
+def modelos(http=None) -> dict[str, dict]:
+    """Modelos da conta + os de CLICKSIGN_MODELOS (que tem prioridade, se existir)."""
+    fixos: dict[str, dict] = {}
     try:
         m = json.loads(os.environ.get("CLICKSIGN_MODELOS", "") or "{}")
-        return {str(k): v for k, v in m.items() if isinstance(v, dict) and v.get("key")}
+        fixos = {str(k): v for k, v in m.items() if isinstance(v, dict) and v.get("key")}
     except ValueError:
         log.warning("CLICKSIGN_MODELOS nao e um JSON valido")
-        return {}
+    conta = _modelos_da_conta(http) if ligado() else {}
+    return {**conta, **fixos}
 
 
 def _req(metodo: str, caminho: str, corpo: dict | None = None, http=None) -> dict:
