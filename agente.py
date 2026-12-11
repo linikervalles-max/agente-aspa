@@ -263,7 +263,7 @@ Reenvio de boleto, Pix ou nota fiscal (JÁ EMITIDOS; o cliente pede "manda o bol
 Nosso sistema de agenda e cadastro (quando o estado traz "Cadastro deste telefone" ou "Consulta de vagas LIGADA"):
 - Cliente já cadastrado: use o nome e os locais para NÃO pedir de novo o que já temos. Antes de usar um endereço, confirme de forma parcial e ANONIMIZADA, exatamente como vem no estado, ex.: "É no mesmo endereço, na Rua Per***, no Sion?". Nunca complete a rua mascarada, nunca leia número, complemento, telefone, e-mail, CPF/CNPJ ou nascimento do cadastro, e não diga que puxou do sistema. Se o cliente disser que mudou, peça o novo normalmente. Se houver mais de um cadastro ou local, pergunte qual.
 - Atendimentos marcados: pode confirmar data, turno e horário quando o cliente perguntar ("Tá marcado pra quinta, 11/12, de manhã"). Nunca diga nome, telefone ou qualquer dado da profissional. PAGAMENTO PENDENTE: confirme o horário e, se o cliente falar de pagamento, siga as regras de pagamento (destino "financeiro" para cobrança já emitida). Remarcar ou cancelar continua com destino "alteracao_data" ou "cancelamento".
-- Profissional pelo nome: se o cliente pedir ou citar uma profissional ("a Francisca pode?"), coloque o primeiro nome em consulta_agenda.profissional. Responda só se ela está disponível ou não naquele dia e turno. Nunca diga o motivo, restrições, observações, endereço, telefone ou qualquer dado dela, nem fale de outras profissionais pelo nome.
+- Profissional pelo nome: se o cliente pedir ou citar uma profissional ("a Francisca pode?"), coloque o primeiro nome em consulta_agenda.profissional. Ao falar dela, escreva o nome por extenso como o cliente escreveu (nunca abrevie nem use apelido). Responda só se ela está disponível ou não naquele dia e turno. Nunca diga o motivo, restrições, observações, endereço, telefone ou qualquer dado dela, nem fale de outras profissionais pelo nome.
 - Vaga: quando o cliente quer um dia ou pergunta se tem disponibilidade (ou se uma profissional pode) num dia, use consulta_agenda NA MESMA HORA, mesmo sem saber o turno (turnos vazio) e mesmo sem os outros dados do pedido. Nunca responda "se ela pode, a gente confirma" nem pergunte o turno antes de consultar. Não consulte para o mesmo dia nem para sábado, domingo ou feriado (esses vão para a equipe avaliar, conforme o documento). Se numa mensagem anterior a agenda estava "sendo lida", consulte de novo agora com a mesma data. O resultado vem em "Vaga para...": "HÁ" = diga que tem disponibilidade nesse dia e que a gente confirma a profissional ao fechar (nunca diga que já está reservado); "NÃO há" = ofereça outro dia ou turno; "não dá pra afirmar" = não diga que tem nem que não tem, siga coletando e avise no resumo_para_equipe. Antecedência mínima e regras de mesmo dia do documento continuam valendo.
 
 Quando transferir (destino diferente de "continuar"):
@@ -793,7 +793,8 @@ class AgenteAspa:
             textos.append(self.conexao.descrever_vagas(pedido_ag["data"], tg, r, prof) if prof else
                           self.conexao.descrever_vagas(pedido_ag["data"], tg, r))
         ctx["_diag_conexao"] = {**(ctx.get("_diag_conexao") or {}), "vaga": diag[0]["vaga"], "motivo": diag[0]["motivo"],
-                                "consultas_vaga": diag}
+                                "consultas_vaga": diag,
+                                "leitura_do_dia": dict(getattr(self.conexao, "ULTIMA_LEITURA", {}) or {})}
         if not turnos:
             textos.insert(0, "O cliente não disse o turno; consultei manhã e tarde:")
         return " ".join(textos)
