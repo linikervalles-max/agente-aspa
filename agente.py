@@ -155,7 +155,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
             "additionalProperties": False,
             "required": [
                 "nome", "unidade", "servico", "tipo_espaco", "bairro", "cidade",
-                "tamanho", "data_desejada", "empresa", "fotos_recebidas", "endereco",
+                "tamanho", "data_desejada", "empresa", "fotos_recebidas", "endereco", "turno", "profissional",
             ],
             "properties": {
                 "nome": {"type": "string"},
@@ -169,6 +169,8 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "empresa": {"type": "string"},
                 "fotos_recebidas": {"type": "integer"},
                 "endereco": {"type": "string", "description": "Endereço completo: rua, número, complemento, bairro, cidade e CEP"},
+                "turno": {"type": "string", "description": "manhã, tarde ou integral, se o cliente disse"},
+                "profissional": {"type": "string", "description": "Primeiro nome da profissional que o cliente pediu, se pediu"},
             },
         },
     },
@@ -322,6 +324,7 @@ def _nome_conhecido(ctx: dict[str, Any]) -> str:
 
 
 CAMPOS_CONHECIDOS = ("endereco", "bairro", "cidade", "tipo_espaco", "tamanho", "empresa")
+CAMPOS_PREFERENCIA = ("servico", "turno", "data_desejada", "profissional")
 
 
 def _dados_conhecidos(ctx: dict[str, Any]) -> dict[str, Any]:
@@ -331,6 +334,13 @@ def _dados_conhecidos(ctx: dict[str, Any]) -> dict[str, Any]:
         _copiar_conhecidos(pedido, dados)
     if (ctx.get("area") or {}).get("resultado"):
         dados["area"] = ctx["area"]
+    # pedidos anteriores (servico, turno, dia, profissional): base para sugerir o que o cliente costuma pedir
+    ultimo = {c: (ctx.get("pedido") or {}).get(c) for c in CAMPOS_PREFERENCIA if (ctx.get("pedido") or {}).get(c)}
+    if ultimo.get("servico"):
+        historico = list(dados.get("pedidos_anteriores") or [])
+        if not historico or historico[-1] != ultimo:
+            historico.append(ultimo)
+        dados["pedidos_anteriores"] = historico[-5:]
     return dados
 
 
@@ -474,7 +484,9 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
     if ctx.get("conhecidos"):
         estado += ("\nDADOS JÁ CONHECIDOS deste cliente (de atendimentos anteriores): " + json.dumps(
             {k: v for k, v in ctx["conhecidos"].items() if k != "area"}, ensure_ascii=False, sort_keys=True)
-            + "\nNÃO peça de novo o que já está aqui (endereço, número, bairro, tipo e tamanho do espaço). Quando precisar "
+            + "\nNÃO peça de novo o que já está aqui (endereço, número, bairro, tipo e tamanho do espaço). Em 'pedidos_anteriores' (e no histórico de atendimentos do cadastro, quando houver) está o que o cliente costuma pedir: SUGIRA o mais frequente em vez de perguntar do zero "
+              "(ex.: \"A diária de 6h de manhã, como da última vez?\"; \"Prefere com a Evelyn de novo?\"). "
+              "Pergunte só o que mudou ou o que não dá para sugerir. Quando precisar "
               "do endereço, só confirme de forma PARCIAL, ex.: \"É no mesmo endereço, na Rua Pern***, no Savassi?\". "
               "Se o cliente disser que mudou, peça o novo. Copie para o pedido o que ele confirmar.")
     if ctx.get("anterior"):

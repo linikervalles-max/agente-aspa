@@ -16,7 +16,7 @@ from agente import AgenteAspa, MENSAGEM_AUDIO, MENSAGEM_FALHA  # noqa: E402
 PEDIDO_VAZIO = {
     "nome": "", "unidade": "", "servico": "", "tipo_espaco": "", "bairro": "",
     "cidade": "", "tamanho": "", "data_desejada": "", "empresa": "", "fotos_recebidas": 0, "endereco": "",
-}
+    "turno": "", "profissional": ""}
 
 
 class ClienteFalso:
@@ -440,3 +440,15 @@ def test_mensagem_repetida_na_rajada_e_detectada():
     ja = ["Rua Cruzeiro do ***, 390, Jardim Industrial, Contagem. Isso?"]
     assert _repetida("Rua Cruzeiro do ***, 390, Jardim Industrial, Contagem. Está certo?", ja)
     assert not _repetida("Qual o serviço: limpeza da casa ou passadoria?", ja)
+
+
+def test_preferencias_do_cliente_sao_lembradas_e_sugeridas():
+    cli = ClienteFalso([decisao(["Ótimo! Já estou passando para agendar."], destino="orcamento", servico="diária 6h",
+                                turno="manhã", profissional="Evelyn", endereco="Rua A, 10, Eldorado, Contagem"),
+                        decisao(["A diária de 6h de manhã, como da última vez?"])])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("pode agendar"))
+    out2 = ag.processar(corpo("quero outra diária", context=out1["context"]))
+    ant = out2["context"]["conhecidos"]["pedidos_anteriores"]
+    assert ant[-1] == {"servico": "diária 6h", "turno": "manhã", "profissional": "Evelyn"}
+    assert "SUGIRA o mais frequente" in json.dumps(cli.chamadas[1], ensure_ascii=False)
