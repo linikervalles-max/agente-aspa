@@ -32,6 +32,7 @@ from fastapi.responses import HTMLResponse
 
 import asaas
 import conexao_db
+import base_planilhas
 import fichas
 import reativacao_painel
 import registro
@@ -482,6 +483,14 @@ def fichas_painel(request: Request, tel: str = "", ok: str = "") -> HTMLResponse
 document.getElementById('st').textContent='enviando...';
 const r=await fetch('/fichas/importar',{{method:'POST',body:f,headers:{{'Content-Type':'application/zip'}}}});
 document.getElementById('st').textContent=r.ok?'recebido, processando':'falhou ('+r.status+')';setTimeout(()=>location.reload(),1500);}}</script>
+<h3>Planilhas do Conexão (Clientes, Profissionais, CSAT)</h3>
+<p><small>{html.escape(json.dumps(base_planilhas.contagem(), ensure_ascii=False))} · Envie as 3 (uma de cada vez); o tipo é reconhecido pelo cabeçalho.
+CPF, CNPJ, RG, e-mail, telefones das profissionais e nascimento são descartados na leitura.</small></p>
+<input type=file id=xl accept='.xlsx'> <button onclick="planilha()">Enviar planilha</button> <span id=st2></span>
+<script>async function planilha(){{const f=document.getElementById('xl').files[0];if(!f)return;
+document.getElementById('st2').textContent='enviando...';
+const r=await fetch('/fichas/planilha',{{method:'POST',body:f}});const j=await r.json().catch(()=>({{}}));
+document.getElementById('st2').textContent=r.ok?('ok: '+j.tipo+', '+j.registros+' registros'):('falhou: '+(j.detail||r.status));}}</script>
 <h3>2. Gerar a partir dos históricos do banco</h3>
 <form method=post action='/fichas/gerar'><button>Gerar fichas dos históricos já recebidos</button></form>
 <h3>3. Consultar ou apagar</h3>
@@ -502,6 +511,21 @@ async def fichas_importar(request: Request) -> dict:
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"zip inválido ({type(e).__name__})") from e
     return {"ok": True, "telefones": n}
+
+
+@app.post("/fichas/planilha")
+async def fichas_planilha(request: Request) -> dict:
+    _checar_painel(request)
+    if not fichas.ligado():
+        raise HTTPException(status_code=400, detail="banco desligado")
+    conteudo = await request.body()
+    try:
+        r = await run_in_threadpool(base_planilhas.importar, conteudo)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"planilha inválida ({type(e).__name__})") from e
+    if not r["tipo"]:
+        raise HTTPException(status_code=400, detail="não reconheci a planilha (Clientes, Profissionais ou CSAT)")
+    return {"ok": True, **r}
 
 
 @app.post("/fichas/gerar")
@@ -690,7 +714,8 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
             fc = fichas.contagem()
             if fichas.ligado():
                 itens.append(("Fichas dos clientes", "ok" if fc.get("fichas") else "atencao",
-                              f"{fc.get('fichas', 0)} fichas" + (" (processando)" if fichas.PROGRESSO.get("rodando") else ""),
+                              f"{fc.get('fichas', 0)} fichas" + (" (processando)" if fichas.PROGRESSO.get("rodando") else "")
+                              + " · planilhas: " + ", ".join(f"{k} {v}" for k, v in base_planilhas.contagem().items()),
                               "" if fc.get("fichas") else "Abrir /fichas e importar o backup do Aspa."))
         except Exception as e:  # noqa: BLE001
             itens.append(("Banco (Postgres)", "erro", f"falha ao conectar ({type(e).__name__})", "Ver se o serviço Postgres está ativo no Railway."))

@@ -27,6 +27,7 @@ import anthropic
 
 import asaas
 import conexao_db
+import base_planilhas
 import fichas as fichas_mod
 import registro
 from area import achar_cep, verificar_cep
@@ -436,6 +437,10 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
     add("Resumo", ctx.get("resumo_para_equipe"))
     for i, ficha in enumerate(ctx.get("analises_foto") or [], 1):
         add(f"Análise da foto {i} (estimativa, conferir)", ficha)
+    try:  # avisos do CSAT (reclamacao / nota que nao bate com o comentario): so para a atendente
+        linhas += base_planilhas.linhas_para_atendente(base_planilhas.do_telefone(phone))
+    except Exception:
+        log.exception("base_planilhas: falha no quadro")
     return "\n".join(linhas)
 
 
@@ -517,6 +522,14 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
               "Pergunte só o que mudou ou o que não dá para sugerir. Quando precisar "
               "do endereço, só confirme de forma PARCIAL, ex.: \"É no mesmo endereço, na Rua Pern***, no Savassi?\". "
               "Se o cliente disser que mudou, peça o novo. Copie para o pedido o que ele confirmar.")
+    if ctx.get("base"):
+        estado += ("\nCADASTRO DA PLANILHA DO SISTEMA (exportação do Conexão; o cadastro ao vivo, se houver, vale mais): "
+                   + json.dumps(ctx["base"], ensure_ascii=False, sort_keys=True)
+                   + "\nUse para não perguntar de novo (animais, imóvel, local de atendimento) e só confirme o endereço de forma PARCIAL. "
+                   "'profissionais_elogiadas': o cliente avaliou bem; pode SUGERIR o nome dela. "
+                   "'profissionais_a_evitar': NUNCA sugira nem ofereça essas profissionais a este cliente e não diga o motivo; "
+                   "se o cliente pedir uma delas, diga que vai verificar com a equipe e siga coletando (a equipe decide). "
+                   "Nunca diga que existe avaliação, nota ou reclamação registrada.")
     if ctx.get("ficha"):
         estado += ("\nFICHA DE CONVERSAS ANTIGAS deste número de WhatsApp (resumo automático, pode estar desatualizada): "
                    + json.dumps(ctx["ficha"], ensure_ascii=False, sort_keys=True)
@@ -773,7 +786,7 @@ class AgenteAspa:
     def __init__(self, cliente: Any | None = None, documento: str | None = None,
                  verificar_area: Any | None = None, clima: Any | None = None, mapas: Any | None = None,
                  transcrever: Any | None = None, cobrancas: Any | None = None, conexao: Any | None = None,
-                 fichas: Any | None = None):
+                 fichas: Any | None = None, base: Any | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
         self.verificar_area = verificar_area or verificar_cep
         if clima is None and os.environ.get("AGENTE_CLIMA", "1") == "1":
@@ -788,6 +801,7 @@ class AgenteAspa:
         self.cobrancas = cobrancas or asaas
         self.conexao = conexao or conexao_db
         self.fichas = fichas or fichas_mod
+        self.base = base or base_planilhas
         self.documento = documento if documento is not None else carregar_documento_contexto()
         for m in _TELEFONE.finditer(self.documento):  # telefones da empresa e das unidades nao sao mascarados
             _TELEFONES_DA_EMPRESA.add(_so_digitos(m.group(0))[-8:])
@@ -958,6 +972,11 @@ class AgenteAspa:
             except Exception:
                 log.exception("fichas: falha ao ler")
                 ctx["ficha"] = {}
+            try:  # planilhas do Conexao: cadastro + profissionais elogiadas / a evitar (sem comentarios)
+                ctx["base"] = base_planilhas.para_o_modelo(self.base.do_telefone(phone))
+            except Exception:
+                log.exception("base_planilhas: falha ao ler")
+                ctx["base"] = {}
 
         transcrito = ""
         if (message.get("type") or "").lower() in ("audio", "ptt", "voice"):
