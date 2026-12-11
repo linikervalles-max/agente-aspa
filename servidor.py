@@ -40,7 +40,7 @@ import transcricao
 from fastapi.concurrency import run_in_threadpool
 
 from area import achar_cep, verificar_cep
-from agente import MAX_HISTORICO, MENSAGEM_FALHA, AgenteAspa
+from agente import MAX_HISTORICO, MENSAGEM_FALHA, ROTULOS_DESTINO, AgenteAspa
 
 logging.basicConfig(level=logging.INFO)
 app = FastAPI(title="Agente Maria Brasileira")
@@ -487,7 +487,7 @@ def _html_volume(v: dict) -> str:
     tabela = ("<table><tr><th></th>" + "".join(f"<th>{p.capitalize()}</th>" for p in periodos) + "</tr>" + linhas + "</table>")
     dest = v.get("destinos_30_dias") or {}
     tab_dest = ("<h3>Para onde foram (30 dias)</h3><table>" + "".join(
-        f"<tr><td>{html.escape(str(d))}</td><td>{n}</td></tr>" for d, n in dest.items()) + "</table>") if dest else ""
+        f"<tr><td>{html.escape(ROTULOS_DESTINO.get(str(d), str(d)))}</td><td>{n}</td></tr>" for d, n in dest.items()) + "</table>") if dest else ""
     dias = v.get("por_dia") or []
     maior = max((n for _, n in dias), default=0) or 1
     barras = ("<h3>Conversas por dia (30 dias)</h3><table>" + "".join(

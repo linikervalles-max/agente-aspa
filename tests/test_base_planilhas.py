@@ -121,4 +121,4 @@ def test_tela_de_volume_monta_tabela_e_percentuais():
     v["destinos_30_dias"] = {"orcamento": 3, "humano": 1}
     v["por_dia"] = [("2026-12-10", 4), ("2026-12-11", 6)]
     h = servidor._html_volume(v)
-    assert "Resolvidas pelo agente" in h and "5 (50%)" in h and "4 (40%)" in h and "orcamento" in h and "11/12" in h
+    assert "Resolvidas pelo agente" in h and "5 (50%)" in h and "4 (40%)" in h and "Orçamento" in h and "11/12" in h
