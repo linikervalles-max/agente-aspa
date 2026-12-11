@@ -195,6 +195,12 @@ class Conexao:
             v = self.pagina.locator("input:visible:not([type=password])").first.input_value(timeout=1000)
             pistas += f"; campo usuario: {len(v)} caracteres, {'com' if '@' in v else 'sem'} @"
             pistas += f", variavel: {len(os.environ.get('CONEXAO_USUARIO', '').strip())} caracteres"
+            bruta = os.environ.get("CONEXAO_SENHA", "")
+            avisos = [t for t, c in (("espaco nas pontas", bruta != bruta.strip()),
+                                     ("referencia ${{ nao resolvida", "${{" in bruta or "${{" in os.environ.get("CONEXAO_USUARIO", "")),
+                                     ("aspas nas pontas", bruta.strip()[:1] in "\"'" and bruta.strip()[-1:] in "\"'"),
+                                     ("caractere fora do teclado comum", any(ord(ch) > 126 for ch in bruta))) if c]
+            pistas += "; senha: " + (", ".join(avisos) if avisos else "sem espaco, aspas ou caractere estranho")
         except Exception:
             pass
         pistas += "; rede: " + (" | ".join(self.login_rede[-4:]) or "nenhum pedido de login saiu")
