@@ -99,7 +99,7 @@ def _telefone_do_corpo(corpo: dict) -> tuple[str, str]:
 def _registrar(request: Request, status: int, detalhe: str, corpo: object = None) -> None:
     auth = request.headers.get("authorization", "")
     item = {
-        "quando_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
+        "quando": _agora_brt(),
         "status": status,
         "detalhe": detalhe,
         "header_authorization": ("Bearer ..." if auth.lower().startswith("bearer ") else ("outro formato" if auth else "ausente")),
@@ -316,15 +316,15 @@ async def aspa_historico(request: Request) -> dict:
     except Exception:
         corpo = None
     if not TOKEN or not hmac.compare_digest(_token_recebido(request), TOKEN):
-        _HISTORICOS.append({"quando_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "status": 401})
+        _HISTORICOS.append({"quando": _agora_brt(), "status": 401})
         raise HTTPException(status_code=401, detail="token invalido")
     phone = _telefone_do_corpo(corpo)[0] if isinstance(corpo, dict) else ""
     gravado = registro.gravar_historico(phone, corpo)
     if gravado and phone:
         fichas.atualizar_telefone(phone)  # 2o plano: refaz a ficha deste numero com a conversa nova
     _ULTIMO_HISTORICO.clear()
-    _ULTIMO_HISTORICO.update({"recebido_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "payload": corpo})
-    _HISTORICOS.append({"quando_utc": _ULTIMO_HISTORICO["recebido_utc"], "status": 200,
+    _ULTIMO_HISTORICO.update({"recebido": _agora_brt(), "payload": corpo})
+    _HISTORICOS.append({"quando": _ULTIMO_HISTORICO["recebido"], "status": 200,
                         "gravado_no_banco": gravado, "formato": _formato(corpo)})
     return {"ok": True}
 
@@ -333,6 +333,8 @@ def _historicos_no_banco() -> dict:
     r = registro.resumo_historicos()
     if "ultimo" in r:
         r["formato_do_ultimo"] = _formato(r.pop("ultimo"))
+    if r.get("ultimo_recebido"):
+        r["ultimo_recebido"] = _brt(r["ultimo_recebido"])
     return r
 
 
@@ -421,7 +423,7 @@ async def aspa(request: Request) -> dict:
         diag["aspa_desistiu_antes_da_resposta"] = await request.is_disconnected()
     except Exception:
         pass
-    logging.info("resposta: %s", {k: diag.get(k) for k in ("quando_utc", "segundos_para_responder",
+    logging.info("resposta: %s", {k: diag.get(k) for k in ("quando", "segundos_para_responder",
                  "outras_em_andamento", "juntou_com_outra", "aspa_desistiu_antes_da_resposta")})
     return saida
 
@@ -464,8 +466,8 @@ def volume_painel(request: Request) -> HTMLResponse:
         v = registro.volume()
     except Exception as e:  # noqa: BLE001
         return _pagina("Volume de conversas", f"<p>Não consegui ler o banco ({html.escape(type(e).__name__)}).</p>")
-    zero = str(v.get("desde") or "")[:16].replace("T", " ")
-    topo = (f"<p><small>Contando desde {html.escape(zero)} (UTC). Testes de antes disso não entram.</small></p>"
+    zero = _brt(v.get("desde"))
+    topo = (f"<p><small>Contando desde {html.escape(zero)} (horário de Brasília). Testes de antes disso não entram.</small></p>"
             "<form method=post action='/volume/zerar' onsubmit=\"return confirm('Zerar o contador agora? Nada é apagado.')\">"
             "<button>Zerar contador agora</button></form>")
     return _pagina("Volume de conversas", topo + _html_volume(v))
@@ -531,7 +533,7 @@ def fichas_painel(request: Request, tel: str = "", ok: str = "") -> HTMLResponse
                + html.escape(json.dumps(f, ensure_ascii=False, indent=1) if f else "Nenhuma ficha para este número.") + "</pre>"
                + (f"<form method=post action='/fichas/apagar'><input type=hidden name=tel value='{html.escape(tel)}'>"
                   "<button>Apagar a ficha deste número (pedido do cliente)</button></form>" if f else ""))
-    corpo = f"""{aviso}<p>{c.get('fichas', 0)} fichas · última atualização {html.escape(str(c.get('ultima_atualizacao') or '-'))} (UTC)</p>{andamento}
+    corpo = f"""{aviso}<p>{c.get('fichas', 0)} fichas · última atualização {html.escape(_brt(c.get('ultima_atualizacao')) or '-')} (horário de Brasília)</p>{andamento}
 <h3>1. Importar o backup do Aspa (uma vez)</h3>
 <p><small>Escolha o .zip de texto do backup. Só o WhatsApp de clientes é lido; as conversas não ficam guardadas, só a ficha.</small></p>
 <input type=file id=zip accept='.zip'> <button onclick="enviar()">Importar</button> <span id=st></span>
@@ -610,12 +612,12 @@ def conversas(request: Request, tel: str = "") -> HTMLResponse:
     linhas = []
     for c in registro.listar(100, tel):
         linhas.append(
-            f"<tr><td><a href='/conversas/{html.escape(c['id'])}'>{c['atualizado']:%d/%m %H:%M}</a></td>"
+            f"<tr><td><a href='/conversas/{html.escape(c['id'])}'>{_brt(c['atualizado'])}</a></td>"
             f"<td>{html.escape(c['phone'])}</td><td>{c['mensagens']}</td>"
             f"<td>{html.escape(c['destino'] or 'em andamento')}</td><td>{html.escape(c['resumo'])}</td></tr>")
     busca = ("<form><input name='tel' placeholder='filtrar por telefone' value='" + html.escape(tel)
              + "'> <button>Filtrar</button></form><br>")
-    tabela = ("<table><tr><th>Última msg (UTC)</th><th>Telefone</th><th>Msgs</th><th>Destino</th><th>Resumo</th></tr>"
+    tabela = ("<table><tr><th>Última msg</th><th>Telefone</th><th>Msgs</th><th>Destino</th><th>Resumo</th></tr>"
               + "".join(linhas) + "</table>")
     return _pagina("Conversas do agente", busca + tabela)
 
@@ -626,7 +628,7 @@ def conversa(request: Request, conversa_id: str) -> HTMLResponse:
     msgs = registro.mensagens_da_conversa(conversa_id)
     corpo = "".join(
         f"<div class='{'a' if m['de'] == 'agente' else 'c'}'>{html.escape(m['texto'])}<br>"
-        f"<small>{m['quando']:%d/%m %H:%M} UTC</small></div>" for m in msgs) or "<p>Sem mensagens.</p>"
+        f"<small>{_brt(m['quando'])}</small></div>" for m in msgs) or "<p>Sem mensagens.</p>"
     return _pagina("Conversa", "<p><a href='/conversas'>← voltar</a></p>" + corpo)
 
 
@@ -714,6 +716,29 @@ _INICIO = time.time()
 _CEP_TESTE: tuple = ()
 
 
+def _brt(v) -> str:
+    """Qualquer horario (datetime, texto ISO ou timestamp) em Brasilia (UTC-3), dd/mm HH:MM."""
+    from datetime import datetime, timedelta, timezone
+    if v in (None, ""):
+        return ""
+    try:
+        if isinstance(v, (int, float)):
+            d = datetime.fromtimestamp(v, timezone.utc)
+        elif isinstance(v, datetime):
+            d = v
+        else:
+            d = datetime.fromisoformat(str(v).strip().replace(" ", "T").replace("Z", "+00:00"))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return d.astimezone(timezone(timedelta(hours=-3))).strftime("%d/%m %H:%M")
+    except (ValueError, TypeError, OSError):
+        return str(v)[:16]
+
+
+def _agora_brt() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 3 * 3600))
+
+
 def _hora_brt(ts: float | None = None) -> str:
     return time.strftime("%d/%m %H:%M", time.gmtime((ts or time.time()) - 3 * 3600))
 
@@ -749,9 +774,9 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
         desistiu = [c for c in chamadas if c.get("aspa_desistiu_antes_da_resposta")]
         tempos = [c["segundos_para_responder"] for c in chamadas if c.get("segundos_para_responder") is not None]
         media = sum(tempos) / len(tempos) if tempos else 0
-        ultima = chamadas[-1].get("quando_utc", "")
+        ultima = chamadas[-1].get("quando", "")
         cor = "erro" if erros or desistiu else ("atencao" if falhas or media > 15 else "ok")
-        itens.append(("Aspa", cor, f"{len(chamadas)} mensagens recentes, última {html.escape(ultima)} UTC; resposta média {media:.1f} s"
+        itens.append(("Aspa", cor, f"{len(chamadas)} mensagens recentes, última {html.escape(ultima)}; resposta média {media:.1f} s"
                       + (f"; <b>{len(erros)} recusadas</b>" if erros else "") + (f"; <b>Aspa desistiu de esperar {len(desistiu)}x</b>" if desistiu else ""),
                       "Recusadas: conferir o token no Aspa. Aspa desistiu: resposta lenta, ver tempos no /diagnostico." if cor != "ok" else ""))
 
@@ -765,7 +790,7 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
             itens.append(("Banco (Postgres)", "ok", "conectado", ""))
             total = h.get("total")
             itens.append(("Históricos do Aspa", "ok" if total else "atencao",
-                          f"{total or 0} recebidos; último {html.escape(str(h.get('ultimo_recebido') or '-'))[:16]}",
+                          f"{total or 0} recebidos; último {html.escape(_brt(h.get('ultimo_recebido')) or '-')}",
                           "" if total else "Configurar no Aspa o webhook de conclusão para /aspa/historico."))
             try:
                 vol = registro.volume().get("hoje") or {}
@@ -883,7 +908,7 @@ def _status_conexao() -> tuple[str, str, str, str]:
                 linhas.append("agora: " + html.escape(str(saude["rodando_agora"])[:60]))
             dia = next((e for e in saude.get("ultimas") or [] if e.get("tipo") in ("dia", "teste_dia")), None)
             if dia:
-                linhas.append(f"última leitura de dia: {'ok' if dia.get('ok') else 'falhou'} ({html.escape(str(dia.get('fim'))[:16])} UTC)")
+                linhas.append(f"última leitura de dia: {'ok' if dia.get('ok') else 'falhou'} ({html.escape(_brt(dia.get('fim')))})")
         t = httpx.get(leitor + "/conferir-token", headers={"authorization": f"Bearer {token}"}, timeout=6)
         if t.status_code == 200:
             linhas.append("token: igual nos 2 serviços")

@@ -19,8 +19,10 @@ import json
 import logging
 import re
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
+
+_BRT = timezone(timedelta(hours=-3))  # horarios mostrados a pessoas: Brasilia (UTC-3)
 
 log = logging.getLogger("leitor.sync")
 
@@ -648,7 +650,7 @@ class Banco:
             for t in ("conexao_agenda", "conexao_profissionais", "conexao_clientes", "conexao_turnos"):
                 out[t] = con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
             out["execucoes"] = [
-                {"tipo": r[0], "fim": r[1].isoformat(timespec="seconds"), "ok": r[2], "erro": r[3], "contagens": r[4]}
+                {"tipo": r[0], "fim": r[1].astimezone(_BRT).isoformat(timespec="seconds"), "ok": r[2], "erro": r[3], "contagens": r[4]}
                 for r in con.execute("SELECT tipo, fim, ok, erro, contagens FROM conexao_execucoes "
                                      "ORDER BY fim DESC LIMIT 12").fetchall()]
             out["turnos"] = dict(con.execute("SELECT id, nome FROM conexao_turnos ORDER BY id").fetchall())

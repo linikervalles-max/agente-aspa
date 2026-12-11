@@ -320,7 +320,7 @@ def processar_lote(por_tel: dict[str, list[list[dict[str, Any]]]], extrair: Call
     """Monta e grava as fichas (em paralelo). Junta com os historicos do banco do mesmo numero."""
     extrair = extrair or Extrator()
     PROGRESSO.update({"rodando": True, "total": len(por_tel), "feitas": 0, "fichas": 0, "puladas": 0, "erros": 0,
-                      "inicio": time.strftime("%d/%m %H:%M")})
+                      "inicio": time.strftime("%d/%m %H:%M", time.gmtime(time.time() - 3 * 3600))})
 
     def um(tel: str) -> None:
         try:
@@ -348,7 +348,7 @@ def processar_lote(por_tel: dict[str, list[list[dict[str, Any]]]], extrair: Call
             list(ex.map(um, list(por_tel)))
     finally:
         PROGRESSO["rodando"] = False
-        PROGRESSO["fim"] = time.strftime("%d/%m %H:%M")
+        PROGRESSO["fim"] = time.strftime("%d/%m %H:%M", time.gmtime(time.time() - 3 * 3600))
 
 
 def em_segundo_plano(alvo: Callable[[], None]) -> bool:
