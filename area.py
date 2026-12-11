@@ -332,6 +332,37 @@ def classificar_endereco(cidade: str, bairro: str, ponto: Ponto | None,
     return {"resultado": "conferir", "unidade": "", "motivo": "não deu para confirmar pelo CEP; a equipe confere"}
 
 
+def distancia_km(p: Ponto, area: dict[str, Any]) -> float:
+    """Distancia aproximada (km) do ponto ate a borda da area; 0 se estiver dentro."""
+    import math
+    if dentro_da_area(p, area):
+        return 0.0
+    lat0 = math.radians(p[1])
+    kx, ky = 111.32 * math.cos(lat0), 110.57
+
+    def xy(q: Ponto) -> tuple[float, float]:
+        return ((q[0] - p[0]) * kx, (q[1] - p[1]) * ky)
+
+    melhor = float("inf")
+    anel = area["aneis"][0]
+    for a, b in zip(anel, anel[1:] + anel[:1]):
+        (ax, ay), (bx, by) = xy(a), xy(b)
+        dx, dy = bx - ax, by - ay
+        t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / (dx * dx + dy * dy)))
+        melhor = min(melhor, math.hypot(ax + t * dx, ay + t * dy))
+    return round(melhor, 1)
+
+
+LIMITE_KM = float(os.environ.get("AGENTE_LIMITE_KM", "0"))  # 0 = so informa a distancia; >0 = aceita "conferir" ate essa distancia
+
+
+def distancia_da_nossa_area(ponto: Ponto | None, areas) -> float | None:
+    nossas = [a for a in (areas or ()) if e_nossa(a)]
+    if not ponto or not nossas:
+        return None
+    return min(distancia_km(ponto, a) for a in nossas)
+
+
 def cidade_pela_faixa(cep: str) -> str:
     """Cidade pela faixa de CEP dos Correios, sem consultar nada (reserva se as consultas falharem)."""
     try:
@@ -360,5 +391,12 @@ def verificar_cep(cep: str, consultar: Callable[[str], dict[str, Any] | None] = 
         return {"cep": cep, "resultado": "conferir", "unidade": "",
                 "motivo": "não consegui consultar este CEP: pergunte rua, bairro e cidade"}
     decisao = classificar_endereco(info["cidade"], info["bairro"], info["ponto"], areas_do_mapa())
+    if decisao.get("resultado") != "nossa":
+        km = distancia_da_nossa_area(info["ponto"], areas_do_mapa())
+        if km is not None:
+            decisao["distancia_da_nossa_area_km"] = km
+            if decisao["resultado"] == "conferir" and LIMITE_KM and km <= LIMITE_KM:
+                decisao.update(resultado="neutra", unidade="BH Centro-Sul",
+                               motivo=decisao["motivo"] + f"; a {km} km da nossa área (limite {LIMITE_KM} km)")
     return {"cep": cep, "cidade": info["cidade"], "bairro": info["bairro"], "rua": info["rua"],
             "localizacao_no_mapa": info.get("fonte_ponto", "nenhuma"), **decisao}

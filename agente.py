@@ -220,6 +220,7 @@ Regras:
   - "nossa": diga que atendemos e siga normalmente.
   - "neutra": atendemos também, mas não prometa "sem custo de passagem": se o endereço for distante, avise que pode haver diferença na passagem, conforme o documento.
   - "outra_unidade": responda NA HORA, sem "vou conferir": explique com educação que esse endereço é atendido por outra unidade da Maria Brasileira e passe o telefone dela (seção "Área atendida" do documento). Se vierem duas unidades (ex.: "Prado ou Pampulha"), passe os dois contatos. Use destino "fora_area".
+  - Se a área trouxer "distancia_da_nossa_area_km", NÃO fale a distância ao cliente; anote no resumo_para_equipe (ex.: "endereço a 1,8 km da nossa área").
   - "conferir": NUNCA diga que atendemos nem que não atendemos. Diga com naturalidade que vai confirmar se o endereço fica na nossa área ou na de outra unidade da rede e retorna aqui; siga coletando os dados e avise no resumo_para_equipe que a área precisa ser conferida (com o motivo).
   - Sem resultado de CEP, não afirme que atendemos um bairro que não esteja na lista de bairros nossos do documento.
   - Nunca fale de custo de passagem (nem para dizer que não tem) a não ser que o cliente pergunte ou a área seja neutra e distante.

@@ -560,4 +560,31 @@ def status(request: Request) -> HTMLResponse:
     return _pagina("Status do agente", f"<p><small>Atualizado {_hora_brt()} (horário de Brasília). Recarregue a página para atualizar.</small></p>"
                    f"<table><tr><th>Peça</th><th></th><th>Situação</th><th>O que fazer</th></tr>{linhas}</table>"
                    "<p><small>Detalhes técnicos: <a href='/diagnostico'>/diagnostico</a> · <a href='/saude'>/saude</a> · "
-                   "<a href='/conversas'>conversas</a></small></p>")
+                   "<a href='/conversas'>conversas</a> · <a href='/rota'>rota e chegada</a></small></p>")
+
+
+@app.get("/rota", response_class=HTMLResponse)
+def rota(request: Request, origem: str = "", destino: str = "") -> HTMLResponse:
+    """Para a equipe: tempo e tarifa de onibus, carro com transito e previsao de chegada (senha do painel)."""
+    _checar_painel(request)
+    import mapas
+    form = (f"<form><p>De onde sai (endereço da profissional):<br><input name='origem' size='60' value='{html.escape(origem)}'></p>"
+            f"<p>Para onde vai (endereço do cliente):<br><input name='destino' size='60' value='{html.escape(destino)}'></p>"
+            "<p><button>Calcular</button></p></form>")
+    if not (origem and destino):
+        return _pagina("Rota e chegada", form)
+    r = mapas.resumo_rota(origem, destino)
+    if r.get("erro"):
+        return _pagina("Rota e chegada", form + f"<p>{html.escape(r['erro'])}</p>")
+    linhas = []
+    if "onibus_min" in r:
+        linhas.append(f"<tr><td><b>Ônibus</b></td><td>{r['onibus_min']} min · chega ~{r['onibus_chegada']}"
+                      f"{' · passagem ' + html.escape(r['onibus_tarifa']) if r.get('onibus_tarifa') else ''}"
+                      f"<br><small>{html.escape(r.get('onibus_rota', ''))}</small></td></tr>")
+    else:
+        linhas.append(f"<tr><td><b>Ônibus</b></td><td>{html.escape(r.get('onibus_erro', 'sem rota'))}</td></tr>")
+    if "carro_min" in r:
+        linhas.append(f"<tr><td><b>Carro/app</b></td><td>{r['carro_min']} min agora ({r['carro_sem_transito_min']} sem trânsito)"
+                      f" · {r['distancia_km']} km · chega ~{r['carro_chegada']}</td></tr>")
+    return _pagina("Rota e chegada", form + "<table>" + "".join(linhas) + "</table>"
+                   "<p><small>Previsões a partir de agora (horário de Brasília). Uso interno: não repasse o endereço da profissional ao cliente.</small></p>")
