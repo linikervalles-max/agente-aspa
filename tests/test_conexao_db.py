@@ -272,3 +272,16 @@ def test_sem_turno_consulta_manha_e_tarde():
     assert [v[1] for v in cxf.vagas_pedidas] == [["manha"], ["tarde"]]
     estado = _estado(modelo.chamadas[1])
     assert "consultei manhã e tarde" in estado and "14/12" in estado
+
+
+def test_leitor_demorou_diz_que_esta_conferindo(monkeypatch):
+    chamadas = []
+    monkeypatch.setenv("LEITOR_URL", "http://leitor.invalido")
+    monkeypatch.setenv("LEITOR_TOKEN", "x")
+    monkeypatch.setattr(cx, "_TENTOU_DIA", {})
+    monkeypatch.setattr(cx.urllib.request, "urlopen", lambda *a, **k: chamadas.append(1) or (_ for _ in ()).throw(TimeoutError()))
+    d = date(2026, 12, 14)
+    assert cx.ler_dia_no_leitor(d) is False and cx.ler_dia_no_leitor(d) is False
+    assert len(chamadas) == 1  # a 2a consulta da mesma mensagem nao espera de novo
+    t = cx.descrever_vagas("2026-12-14", ["tarde"], {"resultado": "equipe_confirma", "motivo": "lendo", "lendo": True})
+    assert "sendo lida" in t and "PRÓXIMA" in t

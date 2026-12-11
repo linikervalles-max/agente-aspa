@@ -206,10 +206,8 @@ class Rotina:
 
     def pedir_dia(self, dia: str, limite: float = 180.0) -> dict:
         """Teste leve pedido pela pessoa: entra (se preciso) e le so os atendimentos de um dia."""
-        if self.estado.get("rodando"):
-            return {"erro": "ja tem leitura rodando; espere terminar"}
         pronto, resultado = threading.Event(), {}
-        self.fila.put((("dia", dia), pronto, resultado))
+        self.fila.put((("dia", dia), pronto, resultado))  # entra na fila mesmo com outra leitura rodando
         if not pronto.wait(limite):
             resultado["cancelado"] = True
             return {"erro": f"passou de {int(limite)} s"}
@@ -286,11 +284,12 @@ class Rotina:
                 telefone, pronto, resultado = self.fila.get_nowait()
             except queue.Empty:
                 return
-            if resultado.get("cancelado"):
-                continue
             if isinstance(telefone, tuple) and telefone[0] == "dia":
+                # mesmo se quem pediu desistiu de esperar: le e grava, a proxima pergunta ja acha o dia
                 self._ler_dia(telefone[1], resultado)
                 pronto.set()
+                continue
+            if resultado.get("cancelado"):
                 continue
             try:
                 achados = s.buscar_cliente_por_telefone(self.get, telefone)

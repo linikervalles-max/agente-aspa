@@ -311,12 +311,25 @@ def _dia_fresco(con, dia: date) -> bool:
     return bool(r and r[0] and datetime.now(timezone.utc) - r[0] <= timedelta(minutes=limite))
 
 
-def ler_dia_no_leitor(dia: date, limite: float = 25.0) -> bool:
-    """Pede ao leitor que leia agora os atendimentos de um dia (1 a 3 consultas leves no Conexao)."""
+_TENTOU_DIA: dict[str, float] = {}
+
+
+def ler_dia_no_leitor(dia: date, limite: float | None = None) -> bool:
+    """Pede ao leitor que leia agora os atendimentos de um dia (1 a 3 consultas leves no Conexao).
+    Se demorar, o leitor termina sozinho e grava: a proxima mensagem do cliente ja acha o dia lido."""
     base = os.environ.get("LEITOR_URL", "").rstrip("/")
     token = os.environ.get("LEITOR_TOKEN", "")
     if not base or not token:
         return False
+    if limite is None:
+        try:
+            limite = float(os.environ.get("AGENTE_LEITOR_LIMITE_S", "14"))
+        except ValueError:
+            limite = 14.0
+    agora = time.time()
+    if agora - _TENTOU_DIA.get(dia.isoformat(), 0) < 90:
+        return False  # ja pedido ha pouco (ex.: 2a consulta da mesma mensagem): nao espera de novo
+    _TENTOU_DIA[dia.isoformat()] = agora
     req = urllib.request.Request(f"{base}/dia?data={dia.isoformat()}", headers={"authorization": f"Bearer {token}"})
     try:
         with urllib.request.urlopen(req, timeout=limite) as r:
@@ -348,7 +361,7 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = Fals
                     return {"resultado": "equipe_confirma", "motivo": "agenda desse dia desatualizada"}
                 con.close()
                 if not ler_dia_no_leitor(dia):
-                    return {"resultado": "equipe_confirma", "motivo": "não consegui ler a agenda desse dia agora"}
+                    return {"resultado": "equipe_confirma", "motivo": "lendo", "lendo": True}
                 return vagas(data_iso, turnos, perfil, _ja_pediu=True, profissional=profissional)
             profs = [{"id": r[0], "ativo": r[1], "preferencia": r[2], "fumante": r[3], "medo_animais": r[4],
                       "habilidades": r[5] or [], "disponibilidade": r[6] or {}, "ausencias": r[7] or [], "nome": r[8]}
@@ -407,6 +420,11 @@ def _descrever_vagas(data_iso: str, turnos: list[str], r: dict) -> str:
     if r["resultado"] == "sem_vaga":
         return (f"Vaga para {quando}: NÃO há profissional compatível livre. Diga com naturalidade que esse dia "
                 "está cheio e ofereça outro dia ou turno (pode pedir nova consulta).")
+    if r.get("lendo"):
+        return (f"Vaga para {quando}: a agenda desse dia está sendo lida agora (fica pronta em alguns segundos). "
+                "NÃO diga que não consegue ver a agenda nem que a equipe confirma: diga, curto, que está conferindo a "
+                "agenda e aproveite para perguntar o turno ou outro dado que falte. Na PRÓXIMA mensagem do cliente, "
+                "peça consulta_agenda de novo com a mesma data (aí a resposta vem).")
     return (f"Vaga para {quando}: não dá pra afirmar agora ({r.get('motivo')}). Não diga que tem nem que não tem: "
             "siga coletando os dados e avise no resumo_para_equipe que a vaga precisa ser confirmada.")
 
