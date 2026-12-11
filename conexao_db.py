@@ -449,7 +449,7 @@ def _descrever_vagas(data_iso: str, turnos: list[str], r: dict) -> str:
                 "peça consulta_agenda de novo com a mesma data (aí a resposta vem).")
     return (f"Vaga para {quando}: não dá pra afirmar agora ({r.get('motivo')}). Não diga que tem nem que não tem "
             "e não explique o motivo ao cliente: diga uma vez que a equipe confirma a vaga, siga coletando os dados, "
-            "não peça nova consulta desse dia nesta conversa e avise no resumo_para_equipe que a vaga precisa ser confirmada.")
+            "se o cliente perguntar de novo depois, pode consultar outra vez, e avise no resumo_para_equipe que a vaga precisa ser confirmada.")
 
 
 # ------------------------------------------------------------------ consulta pontual no leitor
