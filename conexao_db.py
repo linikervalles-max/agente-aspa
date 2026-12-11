@@ -16,6 +16,7 @@ import os
 import re
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
@@ -312,31 +313,49 @@ def _dia_fresco(con, dia: date) -> bool:
 
 
 _TENTOU_DIA: dict[str, float] = {}
+_DIA_ESTADO: dict[str, tuple[float, str]] = {}  # dia -> (desde quando, "lendo" | "erro: ...")
+ULTIMA_LEITURA: dict = {}  # para o /diagnostico (sem dados)
 
 
-def ler_dia_no_leitor(dia: date, limite: float | None = None) -> bool:
+def ler_dia_no_leitor(dia: date, limite: float | None = None) -> str:
     """Pede ao leitor que leia agora os atendimentos de um dia (1 a 3 consultas leves no Conexao).
-    Se demorar, o leitor termina sozinho e grava: a proxima mensagem do cliente ja acha o dia lido."""
+    Devolve "ok", "lendo" (demorou: o leitor termina sozinho e grava) ou "erro: ...".
+    "lendo" vale no maximo ~1 min por dia; depois disso vira erro (nunca fica "conferindo" sem fim)."""
     base = os.environ.get("LEITOR_URL", "").rstrip("/")
     token = os.environ.get("LEITOR_TOKEN", "")
     if not base or not token:
-        return False
+        return "erro: LEITOR_URL ou LEITOR_TOKEN faltando no agente"
     if limite is None:
         try:
             limite = float(os.environ.get("AGENTE_LEITOR_LIMITE_S", "14"))
         except ValueError:
             limite = 14.0
-    agora = time.time()
-    if agora - _TENTOU_DIA.get(dia.isoformat(), 0) < 90:
-        return False  # ja pedido ha pouco (ex.: 2a consulta da mesma mensagem): nao espera de novo
-    _TENTOU_DIA[dia.isoformat()] = agora
-    req = urllib.request.Request(f"{base}/dia?data={dia.isoformat()}", headers={"authorization": f"Bearer {token}"})
+    chave, agora = dia.isoformat(), time.time()
+    anterior = _DIA_ESTADO.get(chave)
+    if anterior and anterior[1] == "lendo" and agora - anterior[0] > 75:
+        _DIA_ESTADO[chave] = (agora, "erro: o leitor não terminou a leitura")
+        return _DIA_ESTADO[chave][1]
+    if agora - _TENTOU_DIA.get(chave, 0) < 90:
+        return anterior[1] if anterior else "lendo"  # ja pedido ha pouco: nao espera de novo
+    _TENTOU_DIA[chave] = agora
+    req = urllib.request.Request(f"{base}/dia?data={chave}", headers={"authorization": f"Bearer {token}"})
     try:
         with urllib.request.urlopen(req, timeout=limite) as r:
-            return bool(json.loads(r.read() or b"{}").get("ok"))
+            corpo = json.loads(r.read() or b"{}")
+        estado = "ok" if corpo.get("ok") else "erro: " + (str(corpo.get("erro") or "leitor não leu")[:80])
+    except urllib.error.HTTPError as e:
+        estado = f"erro: leitor respondeu {e.code}" + (" (LEITOR_TOKEN diferente nos 2 serviços?)" if e.code == 401 else "")
+    except (TimeoutError, OSError) as e:
+        estado = "lendo" if "timed out" in str(e).lower() or isinstance(e, TimeoutError) else f"erro: {type(e).__name__}"
     except Exception as e:
-        log.info("leitor: leitura do dia falhou (%s)", type(e).__name__)
-        return False
+        estado = f"erro: {type(e).__name__}"
+    if estado == "lendo" and anterior and anterior[1] == "lendo":
+        estado = "erro: o leitor não terminou a leitura"
+    _DIA_ESTADO[chave] = (agora if not (anterior and anterior[1] == "lendo" and estado == "lendo") else anterior[0], estado)
+    ULTIMA_LEITURA.clear()
+    ULTIMA_LEITURA.update({"dia": chave, "estado": estado, "em": datetime.now(BRT).isoformat(timespec="seconds")})
+    log.info("leitor: leitura do dia %s -> %s", chave, estado)
+    return estado
 
 
 def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = False, profissional: str = "") -> dict:
@@ -360,8 +379,11 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = Fals
                 if _ja_pediu:
                     return {"resultado": "equipe_confirma", "motivo": "agenda desse dia desatualizada"}
                 con.close()
-                if not ler_dia_no_leitor(dia):
+                estado = ler_dia_no_leitor(dia)
+                if estado == "lendo":
                     return {"resultado": "equipe_confirma", "motivo": "lendo", "lendo": True}
+                if estado != "ok":
+                    return {"resultado": "equipe_confirma", "motivo": estado}
                 return vagas(data_iso, turnos, perfil, _ja_pediu=True, profissional=profissional)
             profs = [{"id": r[0], "ativo": r[1], "preferencia": r[2], "fumante": r[3], "medo_animais": r[4],
                       "habilidades": r[5] or [], "disponibilidade": r[6] or {}, "ausencias": r[7] or [], "nome": r[8]}
@@ -425,8 +447,9 @@ def _descrever_vagas(data_iso: str, turnos: list[str], r: dict) -> str:
                 "NÃO diga que não consegue ver a agenda nem que a equipe confirma: diga, curto, que está conferindo a "
                 "agenda e aproveite para perguntar o turno ou outro dado que falte. Na PRÓXIMA mensagem do cliente, "
                 "peça consulta_agenda de novo com a mesma data (aí a resposta vem).")
-    return (f"Vaga para {quando}: não dá pra afirmar agora ({r.get('motivo')}). Não diga que tem nem que não tem: "
-            "siga coletando os dados e avise no resumo_para_equipe que a vaga precisa ser confirmada.")
+    return (f"Vaga para {quando}: não dá pra afirmar agora ({r.get('motivo')}). Não diga que tem nem que não tem "
+            "e não explique o motivo ao cliente: diga uma vez que a equipe confirma a vaga, siga coletando os dados, "
+            "não peça nova consulta desse dia nesta conversa e avise no resumo_para_equipe que a vaga precisa ser confirmada.")
 
 
 # ------------------------------------------------------------------ consulta pontual no leitor

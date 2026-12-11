@@ -279,9 +279,19 @@ def test_leitor_demorou_diz_que_esta_conferindo(monkeypatch):
     monkeypatch.setenv("LEITOR_URL", "http://leitor.invalido")
     monkeypatch.setenv("LEITOR_TOKEN", "x")
     monkeypatch.setattr(cx, "_TENTOU_DIA", {})
+    monkeypatch.setattr(cx, "_DIA_ESTADO", {})
     monkeypatch.setattr(cx.urllib.request, "urlopen", lambda *a, **k: chamadas.append(1) or (_ for _ in ()).throw(TimeoutError()))
     d = date(2026, 12, 14)
-    assert cx.ler_dia_no_leitor(d) is False and cx.ler_dia_no_leitor(d) is False
+    assert cx.ler_dia_no_leitor(d) == "lendo" and cx.ler_dia_no_leitor(d) == "lendo"
     assert len(chamadas) == 1  # a 2a consulta da mesma mensagem nao espera de novo
+    # passou do tempo e o dia nao ficou pronto: para de dizer "conferindo"
+    cx._DIA_ESTADO[d.isoformat()] = (cx.time.time() - 100, "lendo")
+    assert cx.ler_dia_no_leitor(d).startswith("erro")
+    # leitor recusa o token: erro na hora, sem "conferindo"
+    import urllib.error
+    monkeypatch.setattr(cx, "_TENTOU_DIA", {})
+    monkeypatch.setattr(cx, "_DIA_ESTADO", {})
+    monkeypatch.setattr(cx.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError("u", 401, "x", {}, None)))
+    assert "LEITOR_TOKEN" in cx.ler_dia_no_leitor(d)
     t = cx.descrever_vagas("2026-12-14", ["tarde"], {"resultado": "equipe_confirma", "motivo": "lendo", "lendo": True})
     assert "sendo lida" in t and "PRÓXIMA" in t
