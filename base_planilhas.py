@@ -155,7 +155,10 @@ def ler(conteudo: bytes) -> tuple[str, list[dict[str, Any]]]:
             hab = sorted({h.strip() for h in str(g(r, "habilidade") or "").split(",") if h.strip()})
             dados = {"tipo": _limpo(g(r, "tipo"), 20), "habilidades": hab, "situacao": _limpo(g(r, "situacao"), 20),
                      "bairro_cidade": re.sub(r"\d", "", bairro_cidade)[:80].strip(" ,-")}
-            out.append({"nome": nome, "dados": {c: v for c, v in dados.items() if v}})
+            sobrenome = str(g(r, "nome") or "").strip().split()[1:]
+            chave_prof = nome + (f" {sobrenome[-1][0].upper()}." if sobrenome else "")  # 2 Joanas nao se sobrescrevem
+            dados["primeiro_nome"] = nome
+            out.append({"nome": chave_prof, "dados": {c: v for c, v in dados.items() if v}})
         else:  # csat
             k = fichas.chave(str(g(r, "telefone") or ""))
             prof = primeiro_nome(g(r, "profissionais"))
@@ -170,7 +173,37 @@ def ler(conteudo: bytes) -> tuple[str, list[dict[str, Any]]]:
             out.append({"atendimento": str(g(r, "atendimento") or f"{k}-{prof}-{g(r, 'data do atendimento')}"),
                         "chave": k, "profissional": prof, "nota": nota_i, "sinal": sinal_csat(nota, com),
                         "data": _data(g(r, "data do atendimento")), "comentario": _limpo(com, 200)})
+    if tipo == "clientes":
+        out = _um_por_telefone(out)
+    elif tipo == "profissionais":
+        vistos: dict[str, int] = {}
+        for r in out:  # mesma inicial de sobrenome: numera para nao sobrescrever
+            vistos[r["nome"]] = vistos.get(r["nome"], 0) + 1
+            if vistos[r["nome"]] > 1:
+                r["nome"] = f"{r['nome']} ({vistos[r['nome']]})"
     return tipo, out
+
+
+def _ordem_data(d: str) -> str:
+    p = str(d or "").split("/")
+    return f"{p[2]}{p[1]}{p[0]}" if len(p) == 3 else ""
+
+
+def _um_por_telefone(regs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mesmo telefone em mais de um cadastro (ex.: pessoa e empresa): fica o atendido mais recentemente
+    e marca que o numero tem outros cadastros, para o agente confirmar o nome em vez de presumir."""
+    grupos: dict[str, list[dict[str, Any]]] = {}
+    for r in regs:
+        grupos.setdefault(r["chave"], []).append(r)
+    out = []
+    for k, rs in grupos.items():
+        rs.sort(key=lambda r: (r["dados"].get("situacao") == "Ativo", _ordem_data(r["dados"].get("ultimo_atendimento", ""))),
+                reverse=True)
+        escolhido = rs[0]
+        if len(rs) > 1:
+            escolhido["dados"]["outros_cadastros_no_mesmo_telefone"] = [r["dados"].get("nome", "") for r in rs[1:]][:3]
+        out.append(escolhido)
+    return out
 
 
 # ---------- banco ----------
@@ -196,6 +229,7 @@ def importar(conteudo: bytes) -> dict[str, Any]:
                 con.execute("INSERT INTO base_clientes (chave, dados) VALUES (%s, %s::jsonb) ON CONFLICT (chave) DO UPDATE "
                             "SET dados = EXCLUDED.dados, importado = now()", (r["chave"], json.dumps(r["dados"], ensure_ascii=False)))
         elif tipo == "profissionais":
+            con.execute("DELETE FROM base_profissionais")  # a planilha e a lista inteira: troca tudo
             for r in regs:
                 con.execute("INSERT INTO base_profissionais (nome, dados) VALUES (%s, %s::jsonb) ON CONFLICT (nome) DO UPDATE "
                             "SET dados = EXCLUDED.dados, importado = now()", (r["nome"], json.dumps(r["dados"], ensure_ascii=False)))
@@ -253,8 +287,9 @@ def profissional(nome: str) -> dict[str, Any] | None:
     try:
         _garantir()
         with fichas._conectar() as con:  # noqa: SLF001
-            row = con.execute("SELECT dados FROM base_profissionais WHERE nome = %s", (primeiro_nome(nome),)).fetchone()
-        return row[0] if row else None
+            rows = con.execute("SELECT dados FROM base_profissionais WHERE dados->>'primeiro_nome' = %s",
+                               (primeiro_nome(nome),)).fetchall()
+        return rows[0][0] if len(rows) == 1 else None  # 2 com o mesmo primeiro nome: nao adivinha
     except Exception:
         return None
 

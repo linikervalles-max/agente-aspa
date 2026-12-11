@@ -65,7 +65,7 @@ def test_clientes_sem_documentos():
 
 def test_profissionais_so_primeiro_nome_e_bairro():
     tipo, regs = b.ler(PROF)
-    assert tipo == "profissionais" and [x["nome"] for x in regs] == ["Evelyn"]
+    assert tipo == "profissionais" and [x["dados"]["primeiro_nome"] for x in regs] == ["Evelyn"]
     texto = json.dumps(regs, ensure_ascii=False)
     for proibido in ("111.444", "MG123", "98888", "Rua Y", "1990", "e@x.com", "pessoal", "Silva"):
         assert proibido not in texto
@@ -122,3 +122,14 @@ def test_tela_de_volume_monta_tabela_e_percentuais():
     v["por_dia"] = [("2026-12-10", 4), ("2026-12-11", 6)]
     h = servidor._html_volume(v)
     assert "Resolvidas pelo agente" in h and "5 (50%)" in h and "4 (40%)" in h and "Orçamento" in h and "11/12" in h
+
+
+def test_mesmo_telefone_em_dois_cadastros_fica_o_ativo_mais_recente():
+    regs = [{"chave": "31987654321", "dados": {"nome": "Vanesa", "situacao": "Ativo", "ultimo_atendimento": "14/03/2025"}},
+            {"chave": "31987654321", "dados": {"nome": "VW Ltda", "situacao": "Inativo", "ultimo_atendimento": "30/01/2026"}},
+            {"chave": "31911112222", "dados": {"nome": "Ana", "situacao": "Inativo", "ultimo_atendimento": "15/07/2024"}},
+            {"chave": "31911112222", "dados": {"nome": "Ana", "situacao": "Inativo", "ultimo_atendimento": "27/04/2025"}}]
+    out = {r["chave"]: r["dados"] for r in b._um_por_telefone(regs)}
+    assert out["31987654321"]["nome"] == "Vanesa"
+    assert out["31987654321"]["outros_cadastros_no_mesmo_telefone"] == ["VW Ltda"]
+    assert out["31911112222"]["ultimo_atendimento"] == "27/04/2025"

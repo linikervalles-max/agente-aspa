@@ -529,7 +529,9 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                    "'profissionais_elogiadas': o cliente avaliou bem; pode SUGERIR o nome dela. "
                    "'profissionais_a_evitar': NUNCA sugira nem ofereça essas profissionais a este cliente e não diga o motivo; "
                    "se o cliente pedir uma delas, diga que vai verificar com a equipe e siga coletando (a equipe decide). "
-                   "Nunca diga que existe avaliação, nota ou reclamação registrada.")
+                   "Nunca diga que existe avaliação, nota ou reclamação registrada. "
+                   "'outros_cadastros_no_mesmo_telefone': este número aparece em mais de um cadastro (ex.: pessoa e empresa); "
+                   "não presuma o nome nem a empresa, confirme com o cliente.")
     if ctx.get("ficha"):
         estado += ("\nFICHA DE CONVERSAS ANTIGAS deste número de WhatsApp (resumo automático, pode estar desatualizada): "
                    + json.dumps(ctx["ficha"], ensure_ascii=False, sort_keys=True)
