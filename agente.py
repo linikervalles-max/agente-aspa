@@ -318,6 +318,21 @@ def _nome_conhecido(ctx: dict[str, Any]) -> str:
             or ((ctx.get("anterior") or {}).get("pedido") or {}).get("nome") or "").strip()
 
 
+CAMPOS_CONHECIDOS = ("endereco", "bairro", "cidade", "tipo_espaco", "tamanho", "empresa")
+
+
+def _dados_conhecidos(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Dados do cliente que valem entre atendimentos (endereco, espaco...): os ja sabidos + os desta conversa."""
+    dados = dict(ctx.get("conhecidos") or {})
+    pedido = ctx.get("pedido") or {}
+    for campo in CAMPOS_CONHECIDOS:
+        if (pedido.get(campo) or "").strip() if isinstance(pedido.get(campo), str) else pedido.get(campo):
+            dados[campo] = pedido[campo]
+    if (ctx.get("area") or {}).get("resultado"):
+        dados["area"] = ctx["area"]
+    return dados
+
+
 def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -> dict[str, Any]:
     """Zera o historico se a conversa anterior foi transferida ou esta parada ha muito
     tempo. Guarda so um resumo do atendimento anterior, para o agente saber o contexto."""
@@ -332,6 +347,11 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
         novo["privacidade_avisada"] = True
     if _nome_conhecido(ctx):
         novo["cliente_nome"] = _nome_conhecido(ctx)
+    conhecidos = _dados_conhecidos(ctx)
+    if conhecidos:
+        novo["conhecidos"] = conhecidos
+        if conhecidos.get("area"):
+            novo["area"] = conhecidos["area"]  # nao reconsulta o CEP (AREA_VERSAO reconfere se a regra mudou)
     if ctx.get("historico"):
         novo["anterior"] = {
             "terminou": "transferida para a equipe" if ctx.get("transferido") else "parada",
@@ -439,9 +459,15 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                    "Não repita o que já disse. Responda curto, só ao que o cliente trouxe de novo, "
                    "com prazo honesto, e mantenha o mesmo destino.\n")
     estado += "Dados do pedido já coletados: " + json.dumps(ctx["pedido"], ensure_ascii=False, sort_keys=True)
+    if ctx.get("conhecidos"):
+        estado += ("\nDADOS JÁ CONHECIDOS deste cliente (de atendimentos anteriores): " + json.dumps(
+            {k: v for k, v in ctx["conhecidos"].items() if k != "area"}, ensure_ascii=False, sort_keys=True)
+            + "\nNÃO peça de novo o que já está aqui (endereço, número, bairro, tipo e tamanho do espaço). Quando precisar "
+              "do endereço, só confirme de forma PARCIAL, ex.: \"É no mesmo endereço, na Rua Pern***, no Savassi?\". "
+              "Se o cliente disser que mudou, peça o novo. Copie para o pedido o que ele confirmar.")
     if ctx.get("anterior"):
-        estado += ("\nAtendimento anterior deste cliente (conversa já encerrada; só referência. NÃO cite nada "
-                   "dele a menos que o cliente toque no assunto): ") + json.dumps(
+        estado += ("\nAtendimento anterior deste cliente (conversa já encerrada; só referência. NÃO cite o assunto "
+                   "dele a menos que o cliente toque nele): ") + json.dumps(
             ctx["anterior"], ensure_ascii=False, sort_keys=True)
     if not os.environ.get("GOOGLE_MAPS_KEY"):
         estado += "\nGoogle Maps DESLIGADO: deixe consulta_mapa.tipo vazio e responda sem ele."

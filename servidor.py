@@ -152,6 +152,8 @@ def _juntar(atual: dict, meu: dict, novas: list[dict]) -> dict:
     if meu.get("transferido") and not atual.get("transferido"):
         final["transferido"] = meu["transferido"]
         final["resumo_para_equipe"] = meu.get("resumo_para_equipe", "")
+        if meu.get("quadro_para_equipe"):
+            final["quadro_para_equipe"] = meu["quadro_para_equipe"]
     def _peso(c: dict | None) -> tuple:
         c = c or {}
         return (len(c.get("documentos") or []), c.get("em") or 0)

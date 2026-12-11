@@ -420,3 +420,16 @@ def test_combinado_sem_servico_nao_transfere():
     cli = ClienteFalso([decisao(["Qual serviço você quer?"])])
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("combinado"))
     assert not out.get("variable")
+
+
+def test_endereco_de_atendimento_anterior_nao_e_pedido_de_novo():
+    cli = ClienteFalso([decisao(["Já estou passando pra agendar."], destino="orcamento", servico="diária 6h",
+                                endereco="Rua Pernambuco, 100, ap 2, Savassi, BH", bairro="Savassi", cidade="Belo Horizonte"),
+                        decisao(["É no mesmo endereço, na Rua Pern***, no Savassi?"])])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("pode agendar"))
+    out2 = ag.processar(corpo("quero outra diária", context=out1["context"]))
+    ctx = out2["context"]
+    assert ctx["conhecidos"]["endereco"].startswith("Rua Pernambuco")
+    enviado = json.dumps(cli.chamadas[1], ensure_ascii=False)
+    assert "DADOS JÁ CONHECIDOS" in enviado and "Rua Pernambuco, 100" in enviado
