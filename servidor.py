@@ -448,6 +448,7 @@ def conversa(request: Request, conversa_id: str) -> HTMLResponse:
 
 
 _INICIO = time.time()
+_CEP_TESTE: tuple = ()
 
 
 def _hora_brt(ts: float | None = None) -> str:
@@ -525,6 +526,25 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
     extra = f"<br><small>último áudio: {html.escape(str(ult.get('resultado')))}</small>" if ult else ""
     itens.append(("Áudio (transcrição)", cor, html.escape(t) + extra,
                   "Recriar TRANSCRICAO_CHAVE (chave gsk_ da Groq), sem espaços." if cor == "erro" else ""))
+
+    try:
+        from area import verificar_cep
+        global _CEP_TESTE
+        if not _CEP_TESTE or time.time() - _CEP_TESTE[0] > 600:  # testa no maximo a cada 10 min
+            _CEP_TESTE = (time.time(), verificar_cep("30130010"))
+        v = _CEP_TESTE[1]
+        fonte = v.get("localizacao_no_mapa", "nenhuma")
+        if not v.get("bairro"):
+            cor, sit = "erro", "CEP de teste não foi encontrado (ViaCEP/BrasilAPI sem resposta)"
+            faz = "As consultas de CEP estão fora agora; o agente pede rua e bairro ao cliente. Se persistir, me avise."
+        elif os.environ.get("GOOGLE_MAPS_KEY") and fonte != "google":
+            cor, sit = "atencao", f"CEP ok (bairro {html.escape(v['bairro'])}), mas o ponto no mapa veio de: {html.escape(str(fonte))}"
+            faz = "A chave do Google não localizou: ativar a Geocoding API e o faturamento no Google Cloud."
+        else:
+            cor, sit, faz = "ok", f"CEP de teste ok (bairro {html.escape(v['bairro'])}); ponto no mapa: {html.escape(str(fonte))}", ""
+        itens.append(("Consulta de CEP", cor, sit + f"<br><small>teste às {_hora_brt(_CEP_TESTE[0])}</small>", faz))
+    except Exception as e:  # noqa: BLE001
+        itens.append(("Consulta de CEP", "erro", f"falha no teste ({type(e).__name__})", "Me avise."))
 
     itens.append(("Clima", "ok" if os.environ.get("AGENTE_CLIMA", "1") == "1" else "desligado",
                   "ligado (Open-Meteo, sem chave)" if os.environ.get("AGENTE_CLIMA", "1") == "1" else "desligado", ""))
