@@ -25,6 +25,7 @@ from pathlib import Path
 from collections import deque
 
 import base64
+from typing import Any
 import html
 
 from fastapi import FastAPI, HTTPException, Request
@@ -35,8 +36,12 @@ import conexao_db
 import base_planilhas
 import fichas
 import reativacao_painel
+import pos_servico_painel
+import clicksign
+import contratos
 import registro
 import transcricao
+import vista
 from fastapi.concurrency import run_in_threadpool
 
 from area import achar_cep, verificar_cep
@@ -408,6 +413,9 @@ async def aspa(request: Request) -> dict:
         # botao "Nao quero receber" do lembrete de reativacao: tira da lista e responde sem chamar a IA
         reativacao_painel.registrar_optout(corpo["phone"])
         return {"context": corpo.get("context") or {}, "messages": [{"text": reativacao_painel.RESPOSTA_OPTOUT}]}
+    if pos_servico_painel.e_avaliar(corpo["message"].get("text")):
+        # botao "Avaliar" do convite pos-servico: manda o link e o QR Code da unidade, sem chamar a IA
+        return _resposta_avaliar(corpo)
     if MODO == "eco":
         return _resposta_eco(corpo)
     if not LIGADO:
@@ -454,6 +462,64 @@ table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid #ddd;
 .c{{background:#f1f1f1;border-radius:8px;padding:8px 10px;margin:6px 0;max-width:75%}}
 .a{{background:#e5f4e4;border-radius:8px;padding:8px 10px;margin:6px 0 6px auto;max-width:75%}}
 small{{color:#777}} a{{color:#1a6b35}}</style><h2>{html.escape(titulo)}</h2>{corpo}</html>""")
+
+
+_VISTA_IMG: dict[tuple[str, str], tuple[bytes, str] | None] = {}
+
+
+def _vista_imagem(endereco: str, tipo: str) -> tuple[bytes, str] | None:
+    k = (endereco, tipo)
+    if k not in _VISTA_IMG:
+        try:
+            _VISTA_IMG[k] = vista.imagem(tipo, endereco)
+        except Exception:
+            log.exception("vista: falha ao buscar imagem")
+            return None
+        if len(_VISTA_IMG) > 200:
+            _VISTA_IMG.pop(next(iter(_VISTA_IMG)))
+    return _VISTA_IMG[k]
+
+
+@app.get("/vista/img/{codigo}/{tipo}")
+def vista_img(codigo: str, tipo: str):
+    """Imagem da rua ou do satelite. A chave do Google fica no servidor."""
+    from fastapi.responses import Response
+    endereco = vista.abrir(codigo)
+    if not endereco or tipo not in ("rua", "satelite"):
+        raise HTTPException(status_code=404)
+    img = _vista_imagem(endereco, tipo)
+    if not img:
+        raise HTTPException(status_code=404, detail="sem imagem")
+    return Response(content=img[0], media_type=img[1], headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.get("/vista/{codigo}", response_class=HTMLResponse)
+def vista_pagina(codigo: str) -> HTMLResponse:
+    """Pagina da atendente: foto da rua, satelite e estimativa de porte (link assinado no quadro-resumo)."""
+    endereco = vista.abrir(codigo)
+    if not endereco:
+        raise HTTPException(status_code=404)
+    if not vista.ligado():
+        return _pagina("Vista do local", "<p>Desligado (falta GOOGLE_MAPS_KEY ou AGENTE_VISTA=0).</p>")
+    imagens = [i for i in (_vista_imagem(endereco, "rua"), _vista_imagem(endereco, "satelite")) if i]
+    est = vista.estimar(endereco, imagens) if imagens else None
+    rot = {"tipo_de_imovel": "Tipo de imóvel", "andares_aproximados": "Andares (aprox.)",
+           "altura_aproximada_m": "Altura aproximada (m)", "fachada": "Fachada", "tem_vidro_grande": "Vidro grande",
+           "tem_revestimento_metalico_acm": "Revestimento metálico (ACM)", "acesso_e_observacoes": "Acesso e observações",
+           "confianca": "Confiança da estimativa"}
+    tab = ""
+    if est:
+        tab = "<table>" + "".join(
+            f"<tr><td>{rot.get(k, k)}</td><td>{html.escape('sim' if v is True else 'não' if v is False else str(v))}</td></tr>"
+            for k, v in est.items()) + "</table><p><small>Estimativa automática pela imagem; a foto do Google pode ser antiga " \
+            "ou mostrar o vizinho. Confirme com o cliente ou na visita.</small></p>"
+    fotos = "".join(
+        f"<h3>{t}</h3><img src='/vista/img/{codigo}/{k}' style='max-width:100%;border-radius:8px' alt='{t}'>"
+        for k, t in (("rua", "Rua (Street View)"), ("satelite", "Satélite")) if _VISTA_IMG.get((endereco, k)))
+    if not imagens:
+        fotos = ("<p>O Google não trouxe imagem deste endereço. Se o erro persistir em todos, ative a Street View Static API "
+                 "e a Maps Static API no Google Cloud.</p>")
+    return _pagina("Vista do local", f"<p><b>{html.escape(endereco)}</b></p>{tab}{fotos}")
 
 
 @app.get("/volume", response_class=HTMLResponse)
@@ -647,6 +713,179 @@ def conversa(request: Request, conversa_id: str) -> HTMLResponse:
         f"<div class='{'a' if m['de'] == 'agente' else 'c'}'>{html.escape(m['texto'])}<br>"
         f"<small>{_brt(m['quando'])}</small></div>" for m in msgs) or "<p>Sem mensagens.</p>"
     return _pagina("Conversa", "<p><a href='/conversas'>← voltar</a></p>" + corpo)
+
+
+def _resposta_avaliar(corpo: dict) -> dict:
+    from agente import ARTES_AVALIACAO, texto_convite_avaliacao
+    unidade = pos_servico_painel.unidade_do_telefone(corpo["phone"])
+    unidade = unidade if unidade in ARTES_AVALIACAO else "Contagem"
+    texto = texto_convite_avaliacao(unidade).replace("Que bom que gostou! ", "Obrigado! ", 1)
+    base = (corpo.get("_url_base") or os.environ.get("AGENTE_URL_PUBLICA", "")).rstrip("/")
+    msg: dict[str, Any] = {"text": texto}
+    if base:
+        msg.update(attachment=f"{base}/arte/{ARTES_AVALIACAO[unidade]}", filename="avaliacao-maria-brasileira.png")
+    return {"context": corpo.get("context") or {}, "messages": [msg]}
+
+
+# ---------------------------------------------------------------- convite de avaliacao pos-servico
+@app.get("/pos-servico", response_class=HTMLResponse)
+def pos_servico(request: Request, ver: str = "pendente", ok: str = "") -> HTMLResponse:
+    _checar_painel(request)
+    ps = pos_servico_painel
+    if not reativacao_painel.ligado():
+        return _pagina("Convite de avaliação", "<p>Banco não configurado (falta DATABASE_URL).</p>")
+    nomes = {"pendente": "Para enviar", "enviado": "Enviados", "descartado": "Descartados"}
+    ver = ver if ver in nomes else "pendente"
+    try:
+        cont = ps.contagens()
+        linhas = ps.listar(ver)
+    except Exception as e:  # noqa: BLE001
+        return _pagina("Convite de avaliação", f"<p>Não consegui ler o banco ({html.escape(type(e).__name__)}).</p>")
+    abas = " · ".join((f"<b>{n} ({cont.get(k, 0)})</b>" if k == ver else f"<a href='/pos-servico?ver={k}'>{n} ({cont.get(k, 0)})</a>")
+                      for k, n in nomes.items())
+    aviso = f"<p style='background:#e5f4e4;padding:8px'>{html.escape(ok)}</p>" if ok else ""
+    explica = ("<p><small>Quem foi atendido no dia (o leitor lê às 20h). Ficam de fora quem pediu para não receber "
+               "e quem já recebeu nos últimos 90 dias. Quem tem reclamação no CSAT aparece marcado e não vai no CSV.</small></p>")
+    exemplo = ""
+    if linhas:
+        exemplo = ("<details><summary>Como a mensagem fica (1º da lista)</summary><pre style='white-space:pre-wrap'>"
+                   + html.escape(ps.texto_da_mensagem(linhas[0])) + "\n\n[Avaliar] [Falar com a equipe] [Não quero receber]</pre></details>")
+    corpo_tab = "".join(
+        f"<tr><td><input type=checkbox name=id value='{int(c['cliente_id'])}'></td>"
+        f"<td>{html.escape(c['nome'] or '?')}{' <b style=\'color:#b00\'>reclamação no CSAT</b>' if c.get('reclamacao') else ''}</td>"
+        f"<td>…{html.escape(reativacao_painel.final_tel(c['telefone'])[-4:])}</td>"
+        f"<td>{reativacao_painel.data_br(c['data'])}</td><td>{html.escape(c['servico'] or '')}</td>"
+        f"<td>{html.escape(c['unidade'] or '?')}</td></tr>" for c in linhas)
+    botoes = {"pendente": "<button name=acao value=descartado>Descartar marcados</button>",
+              "descartado": "<button name=acao value=pendente>Voltar para a lista</button>"}.get(ver, "")
+    tabela = (f"<form method=post action='/pos-servico?ver={ver}'><table>"
+              "<tr><th></th><th>Cliente</th><th>Tel.</th><th>Atendimento</th><th>Serviço</th><th>Unidade</th></tr>"
+              + (corpo_tab or "<tr><td colspan=6>Ninguém aqui.</td></tr>") + f"</table><br>{botoes}</form>")
+    envio = ""
+    if ver == "pendente" and linhas:
+        envio = ("<h3>Enviar</h3><p>1. Baixe a lista e suba na campanha do Aspa com o modelo aprovado: "
+                 "<a href='/pos-servico.csv'>pos-servico.csv</a></p>"
+                 "<form method=post action='/pos-servico?ver=pendente'><p>2. Depois de disparar no Aspa: "
+                 "<button name=acao value=enviado>Marcar os da lista como enviados</button></p></form>")
+    return _pagina("Convite de avaliação (pós-serviço)", aviso + abas + explica + exemplo + tabela + envio)
+
+
+@app.post("/pos-servico", response_class=HTMLResponse)
+async def pos_servico_decidir(request: Request, ver: str = "pendente"):
+    _checar_painel(request)
+    from urllib.parse import parse_qs, quote
+    from fastapi.responses import RedirectResponse
+    form = parse_qs((await request.body()).decode())
+    acao = (form.get("acao") or [""])[0]
+    ids = [int(x) for x in form.get("id") or [] if x.isdigit()]
+    if acao == "enviado":  # so os que foram no CSV (pendentes sem reclamacao)
+        alvo = [int(c["cliente_id"]) for c in await run_in_threadpool(pos_servico_painel.para_enviar)]
+        n = await run_in_threadpool(pos_servico_painel.marcar_enviados, alvo)
+        msg = f"{n} marcados como enviados. Só voltam para a lista depois de 90 dias."
+    else:
+        n = await run_in_threadpool(pos_servico_painel.decidir, ids, acao)
+        msg = f"{n} cliente(s) movidos."
+    return RedirectResponse(f"/pos-servico?ver={ver}&ok={quote(msg)}", status_code=303)
+
+
+@app.get("/pos-servico.csv")
+def pos_servico_csv(request: Request):
+    _checar_painel(request)
+    from fastapi.responses import Response
+    texto = pos_servico_painel.csv_para_enviar(pos_servico_painel.para_enviar())
+    return Response(texto, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=pos-servico.csv"})
+
+
+# ---------------------------------------------------------------- contratos e propostas (Clicksign)
+@app.get("/contratos", response_class=HTMLResponse)
+def contratos_painel(request: Request, modelo: str = "", ok: str = "") -> HTMLResponse:
+    """A equipe preenche o modelo e cria o envelope (rascunho); outro clique envia para assinatura."""
+    _checar_painel(request)
+    if not clicksign.ligado():
+        return _pagina("Contratos e propostas", "<p>Desligado: falta CLICKSIGN_TOKEN no Railway.</p>")
+    ms = clicksign.modelos()
+    aviso = f"<p style='background:#e5f4e4;padding:8px'>{html.escape(ok)}</p>" if ok else ""
+    amb = "produção" if "app." in clicksign.base() else "sandbox (teste)"
+    if not ms:
+        return _pagina("Contratos e propostas", aviso + f"<p>Ambiente: {amb}. Nenhum modelo em CLICKSIGN_MODELOS.</p>")
+    escolha = " · ".join((f"<b>{html.escape(n)}</b>" if n == modelo else
+                          f"<a href='/contratos?modelo={html.escape(n)}'>{html.escape(n)}</a>") for n in ms)
+    form = ""
+    if modelo in ms:
+        campos = "".join(f"<p><label>{html.escape(c)}<br><input name='campo:{html.escape(c)}' style='width:100%'></label></p>"
+                         for c in ms[modelo].get("campos") or [])
+        sig = "".join(
+            f"<fieldset><legend>Signatário {i}{' (opcional)' if i > 1 else ''}</legend>"
+            f"<input name=nome{i} placeholder='Nome completo'> <input name=email{i} placeholder='E-mail'> "
+            f"<input name=tel{i} placeholder='WhatsApp com DDD'> <select name=via{i}><option value=whatsapp>enviar por WhatsApp</option>"
+            f"<option value=email>enviar por e-mail</option></select></fieldset>" for i in (1, 2))
+        form = (f"<form method=post action='/contratos'><input type=hidden name=modelo value='{html.escape(modelo)}'>"
+                f"<p><label>Nome do envelope<br><input name=envelope style='width:100%' placeholder='Ex.: Contrato Padaria X dez/2026'></label></p>"
+                f"{campos}{sig}<p><button name=acao value=rascunho>Criar rascunho na Clicksign</button></p>"
+                "<p><small>Os dados vão direto para a Clicksign; aqui guardamos só o modelo, o primeiro nome e o status. "
+                "O rascunho não é enviado: confira na Clicksign e clique em Enviar abaixo.</small></p></form>")
+    try:
+        lista = contratos.listar()
+    except Exception as e:  # noqa: BLE001
+        lista = []
+        aviso += f"<p>Banco indisponível ({html.escape(type(e).__name__)}).</p>"
+    linhas = "".join(
+        f"<tr><td>{_brt(c['criado'])}</td><td>{html.escape(c['modelo'] or '')}</td><td>{html.escape(c['signatario'] or '')}</td>"
+        f"<td>{html.escape(clicksign.ROTULOS.get(c['status'] or '', c['status'] or '?'))}</td><td>"
+        + (f"<form method=post action='/contratos' style='display:inline'><input type=hidden name=envelope_id value='{html.escape(c['envelope_id'])}'>"
+           + ("<button name=acao value=enviar onclick=\"return confirm('Enviar para assinatura agora?')\">Enviar para assinatura</button> "
+              if c["status"] == "draft" else "")
+           + "<button name=acao value=atualizar>Atualizar status</button></form>")
+        + "</td></tr>" for c in lista)
+    tabela = ("<h3>Envelopes</h3><table><tr><th>Criado</th><th>Modelo</th><th>Signatário</th><th>Situação</th><th></th></tr>"
+              + (linhas or "<tr><td colspan=5>Nenhum ainda.</td></tr>") + "</table>")
+    return _pagina("Contratos e propostas", aviso + f"<p>Ambiente: <b>{amb}</b>. Modelo: {escolha}</p>" + form + tabela)
+
+
+@app.post("/contratos")
+async def contratos_acao(request: Request):
+    _checar_painel(request)
+    from urllib.parse import parse_qs, quote
+    from fastapi.responses import RedirectResponse
+    form = {k: v[0] for k, v in parse_qs((await request.body()).decode()).items()}
+    acao, msg = form.get("acao"), ""
+    try:
+        if acao == "rascunho":
+            ms = clicksign.modelos()
+            modelo = form.get("modelo", "")
+            if modelo not in ms:
+                raise clicksign.ErroClicksign("modelo desconhecido")
+            dados = {k[6:]: v for k, v in form.items() if k.startswith("campo:")}
+            sigs = [{"nome": form[f"nome{i}"], "email": form.get(f"email{i}", ""), "telefone": form.get(f"tel{i}", ""),
+                     "via": form.get(f"via{i}", "whatsapp")} for i in (1, 2) if form.get(f"nome{i}", "").strip()]
+            if not sigs:
+                raise clicksign.ErroClicksign("informe ao menos um signatário")
+            for s in sigs:
+                if len(s["nome"].split()) < 2:
+                    raise clicksign.ErroClicksign("o nome do signatário precisa ter nome e sobrenome")
+                if s["via"] == "whatsapp" and len("".join(c for c in s["telefone"] if c.isdigit())) < 10:
+                    raise clicksign.ErroClicksign("para enviar por WhatsApp, informe o celular com DDD")
+                if s["via"] == "email" and "@" not in s["email"]:
+                    raise clicksign.ErroClicksign("para enviar por e-mail, informe o e-mail")
+            nome = form.get("envelope") or f"{modelo} - {sigs[0]['nome']}"
+            r = await run_in_threadpool(clicksign.criar_envelope, nome, ms[modelo]["key"], dados, sigs,
+                                        modelo.lower().replace(" ", "-") + ".docx")
+            publico = "prestadora" if "prestad" in modelo.lower() or "profission" in modelo.lower() else "cliente"
+            await run_in_threadpool(contratos.gravar, modelo, publico, sigs[0]["nome"], r["envelope_id"], "draft")
+            msg = "Rascunho criado na Clicksign. Confira lá e depois clique em Enviar para assinatura."
+        elif acao == "enviar":
+            await run_in_threadpool(clicksign.enviar, form["envelope_id"])
+            await run_in_threadpool(contratos.atualizar, form["envelope_id"], "running", True)
+            msg = "Enviado para assinatura."
+        elif acao == "atualizar":
+            st = await run_in_threadpool(clicksign.status, form["envelope_id"])
+            await run_in_threadpool(contratos.atualizar, form["envelope_id"], st)
+            msg = f"Situação: {clicksign.ROTULOS.get(st, st)}."
+    except Exception as e:  # noqa: BLE001
+        msg = f"Não deu certo: {e}"
+        log.warning("contratos: %s", e)
+    return RedirectResponse(f"/contratos?ok={quote(msg)}", status_code=303)
 
 
 # ---------------------------------------------------------------- reativacao de clientes
@@ -878,8 +1117,54 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
     itens.append(("Google Maps", "ok" if os.environ.get("GOOGLE_MAPS_KEY") else "desligado",
                   "ligado" if os.environ.get("GOOGLE_MAPS_KEY") else "desligado (por escolha)", ""))
 
+    itens += _status_integracoes_publicas()
     itens.append(_status_conexao())
     return itens
+
+
+_VISTA_TESTE: dict[str, Any] = {}
+
+
+def _status_integracoes_publicas() -> list[tuple]:
+    """Feriados, CNPJ e vista do local (Street View / satelite)."""
+    import cnpj
+    import feriados
+    from datetime import date
+    out = []
+    if feriados.ligado():
+        prox = feriados.do_periodo("Belo Horizonte", date.today(), 60)
+        out.append(("Feriados", "ok", f"{len(prox)} nos próximos 60 dias (BH)"
+                    + (f"; próximo {next(iter(prox)):%d/%m}" if prox else ""), ""))
+    else:
+        out.append(("Feriados", "desligado", "desligado (AGENTE_FERIADOS=0)", ""))
+    out.append(("Consulta de CNPJ", "ok" if cnpj.ligado() else "desligado",
+                "ligada (BrasilAPI, sem chave)" if cnpj.ligado() else "desligada", ""))
+    if clicksign.ligado():
+        amb = "produção" if "app." in clicksign.base() else "sandbox"
+        n = len(clicksign.modelos())
+        out.append(("Clicksign", "ok" if n else "atencao", f"ligada ({amb}), {n} modelo(s)",
+                    "" if n else "Cadastrar os modelos em CLICKSIGN_MODELOS."))
+    else:
+        out.append(("Clicksign", "desligado", "desligada (sem CLICKSIGN_TOKEN)", ""))
+    if not vista.ligado():
+        out.append(("Vista do local", "desligado", "desligada (sem GOOGLE_MAPS_KEY ou AGENTE_VISTA=0)", ""))
+        return out
+    if time.time() - _VISTA_TESTE.get("t", 0) > 3600:
+        try:
+            import httpx
+            r = httpx.get("https://maps.googleapis.com/maps/api/streetview/metadata",
+                          params={"location": "Praça Sete de Setembro, Belo Horizonte", "key": os.environ["GOOGLE_MAPS_KEY"]},
+                          timeout=5).json()
+            _VISTA_TESTE.update(t=time.time(), status=r.get("status"), erro=r.get("error_message", ""))
+        except Exception as e:  # noqa: BLE001
+            _VISTA_TESTE.update(t=time.time(), status=f"falha ({type(e).__name__})", erro="")
+    st = _VISTA_TESTE.get("status")
+    if st == "OK":
+        out.append(("Vista do local", "ok", "Street View respondendo", ""))
+    else:
+        out.append(("Vista do local", "atencao", f"Street View: {html.escape(str(st))}",
+                    "No Google Cloud, ative a Street View Static API e a Maps Static API (mesma chave)."))
+    return out
 
 
 def _status_conexao() -> tuple[str, str, str, str]:
@@ -963,7 +1248,7 @@ def status(request: Request) -> HTMLResponse:
     return _pagina("Status do agente", f"<p><small>Atualizado {_hora_brt()} (horário de Brasília). Recarregue a página para atualizar.</small></p>"
                    f"<table><tr><th>Peça</th><th></th><th>Situação</th><th>O que fazer</th></tr>{linhas}</table>"
                    "<p><small>Detalhes técnicos: <a href='/diagnostico'>/diagnostico</a> · <a href='/saude'>/saude</a> · "
-                   "<a href='/conversas'>conversas</a> · <a href='/volume'>volume</a> · <a href='/fichas'>fichas</a> · "
+                   "<a href='/conversas'>conversas</a> · <a href='/volume'>volume</a> · <a href='/fichas'>fichas</a> · <a href='/pos-servico'>pós-serviço</a> · <a href='/contratos'>contratos</a> · "
                    "<a href='/rota'>rota e chegada</a></small></p>")
 
 

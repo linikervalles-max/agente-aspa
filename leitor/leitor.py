@@ -286,6 +286,15 @@ class _Pagina(BaseHTTPRequestHandler):
                      f"(candidatos), {r.get('filtro_ignorado')} sem conferir (o Conexao nao filtrou pelo cliente).\n"
                      "A lista fica no painel /reativacao do agente.")
             self._enviar(200, texto.encode(), "text/plain; charset=utf-8")
+        elif self.path.split("?")[0] == "/tentar-pos-servico" and ok and _ROTINA:
+            # teste: le os atendimentos de UM dia (padrao: hoje) para a lista do convite de avaliacao
+            from urllib.parse import parse_qs, urlsplit
+            dia = (parse_qs(urlsplit(self.path).query).get("data") or [""])[0][:10]
+            r = _ROTINA.pedir_pos_servico(dia)
+            texto = (f"Pos-servico: nao consegui ler.\n{r['erro']}" if r.get("erro") else
+                     f"Pos-servico, dia {r.get('data')}: {r.get('clientes')} clientes atendidos com telefone. "
+                     "A lista fica no painel /pos-servico do agente.")
+            self._enviar(200, texto.encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/tentar-login" and ok and _ROTINA:
             self._enviar(200, _ROTINA.liberar_login().encode(), "text/plain; charset=utf-8")
         elif not ok:

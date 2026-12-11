@@ -28,6 +28,9 @@ import anthropic
 import asaas
 import conexao_db
 import base_planilhas
+import cnpj as cnpj_mod
+import feriados as feriados_mod
+import vista
 import fichas as fichas_mod
 import registro
 from area import achar_cep, verificar_cep
@@ -416,6 +419,9 @@ ROTULOS_DESTINO = {"orcamento": "Orçamento / fechamento", "reclamacao": "Reclam
                    "sem_informacao": "Sem informação no contexto", "fora_area": "Fora da área"}
 
 
+_URL_BASE = {"v": ""}  # endereco publico deste servidor, visto na ultima chamada do Aspa
+
+
 def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
     """Quadro curto para a atendente (nunca vai ao cliente): o que foi coletado e o que fazer."""
     p = ctx.get("pedido") or {}
@@ -434,6 +440,14 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
         add("Área", f"{a.get('resultado')} {a.get('unidade', '')}".strip()
             + (f" · {a['distancia_da_nossa_area_km']} km da nossa área" if a.get("distancia_da_nossa_area_km") else ""))
     add("Fotos recebidas", p.get("fotos_recebidas"))
+    if ctx.get("empresa_cnpj"):
+        e = ctx["empresa_cnpj"]
+        add("Empresa (Receita)", " · ".join(x for x in (e.get("razao_social"), e.get("atividade"), e.get("situacao"),
+                                                       e.get("cidade_da_sede")) if x))
+    try:
+        add("Vista", vista.link_para_equipe(p, os.environ.get("AGENTE_URL_PUBLICA", "") or _URL_BASE["v"]))
+    except Exception:
+        log.exception("vista: falha no link")
     add("Resumo", ctx.get("resumo_para_equipe"))
     for i, ficha in enumerate(ctx.get("analises_foto") or [], 1):
         add(f"Análise da foto {i} (estimativa, conferir)", ficha)
@@ -788,7 +802,8 @@ class AgenteAspa:
     def __init__(self, cliente: Any | None = None, documento: str | None = None,
                  verificar_area: Any | None = None, clima: Any | None = None, mapas: Any | None = None,
                  transcrever: Any | None = None, cobrancas: Any | None = None, conexao: Any | None = None,
-                 fichas: Any | None = None, base: Any | None = None):
+                 fichas: Any | None = None, base: Any | None = None, cnpj: Any | None = None,
+                 feriados: Any | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
         self.verificar_area = verificar_area or verificar_cep
         if clima is None and os.environ.get("AGENTE_CLIMA", "1") == "1":
@@ -804,9 +819,34 @@ class AgenteAspa:
         self.conexao = conexao or conexao_db
         self.fichas = fichas or fichas_mod
         self.base = base or base_planilhas
+        self.cnpj = cnpj or cnpj_mod.consultar
+        self.feriados = feriados if feriados is not None else (
+            feriados_mod.texto_para_o_modelo if feriados_mod.ligado() else None)
         self.documento = documento if documento is not None else carregar_documento_contexto()
         for m in _TELEFONE.finditer(self.documento):  # telefones da empresa e das unidades nao sao mascarados
             _TELEFONES_DA_EMPRESA.add(_so_digitos(m.group(0))[-8:])
+
+    def _extras_publicos(self, ctx: dict[str, Any]) -> str:
+        """CNPJ informado (Receita, via BrasilAPI) e feriados da cidade. Falha = segue sem eles."""
+        partes = []
+        doc = (ctx.get("cobranca") or {}).get("doc_informado") or ""
+        if len(doc) == 14 and ctx.get("_cnpj_consultado") != doc[-6:]:
+            ctx["_cnpj_consultado"] = doc[-6:]  # so o final, para nao consultar de novo
+            try:
+                r = self.cnpj(doc)
+            except Exception:
+                r = None
+            if r is not None:
+                ctx["empresa_cnpj"] = r
+        if "empresa_cnpj" in ctx:
+            partes.append(cnpj_mod.texto_para_o_modelo(ctx["empresa_cnpj"]))
+        if self.feriados:
+            try:
+                cidade = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or ""
+                partes.append(self.feriados(cidade))
+            except Exception:
+                log.exception("feriados: falha")
+        return "\n".join(p for p in partes if p)
 
     def _decidir(self, mensagens: list[dict[str, Any]]) -> dict[str, Any]:
         resposta = self.cliente.beta.messages.create(
@@ -1006,6 +1046,9 @@ class AgenteAspa:
             ctx.setdefault("cobranca", {})["doc_informado"] = achado  # guardado so no context, fora do historico
         texto_hist = asaas.mascarar_documentos(texto_hist)
         ctx["_ultimo_cliente"] = texto_hist
+        if corpo.get("_url_base"):
+            _URL_BASE["v"] = corpo["_url_base"]
+        extras_cx = self._extras_publicos(ctx)
         cep = achar_cep(message.get("text") or "")
         area_velha = (ctx.get("area") or {}).get("v") != AREA_VERSAO
         if not cep and ctx.get("area", {}).get("cep") and area_velha:
@@ -1029,6 +1072,8 @@ class AgenteAspa:
                     "QUEM ESCREVE É UMA PROFISSIONAL DA NOSSA EQUIPE (fluxo das prestadoras), não um cliente. "
                     "Não faça orçamento nem venda. Ajude com rota de ônibus (consulta_mapa) e dúvidas simples; "
                     "pagamento, escala, faltas e demais assuntos dela vão para destino \"prestadora\".")
+            if extras_cx:
+                tempo = ("" if not tempo else tempo + "\n") + extras_cx
             dados_cx, texto_cx = self._dados_conexao(ctx, phone, corpo.get("_publico") == "prestadora")
             decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo, conexao=texto_cx))
             consulta = decisao.get("consulta_mapa") or {}

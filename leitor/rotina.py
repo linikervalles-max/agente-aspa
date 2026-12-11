@@ -20,6 +20,7 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 import reativacao as r
+import pos_servico as ps
 import sincronizar as s
 
 log = logging.getLogger("leitor.rotina")
@@ -170,6 +171,47 @@ class Rotina:
             self.estado["rodando"] = None
             s.PROGRESSO.clear()
 
+    def pos_servico_devida(self, agora: datetime) -> bool:
+        """POS_SERVICO=1 liga. 1x por dia, a partir de POS_SERVICO_HORA (20h): le os atendimentos do dia."""
+        if os.environ.get("POS_SERVICO", "0") != "1" or agora.hour < _env_int("POS_SERVICO_HORA", 20):
+            return False
+        t = self.tentou.get("pos_servico")
+        return t is None or t.date() < agora.date()
+
+    def rodar_pos_servico(self, dia: str = "") -> dict:
+        inicio = self.agora()
+        self.tentou["pos_servico"] = inicio
+        self.estado["rodando"] = "pos_servico"
+        d = datetime.fromisoformat(dia).date() if dia else inicio.date()
+        try:
+            clientes = ps.ler(self.get, d)
+            with self.banco._con() as con, con.transaction():
+                ps.gravar(con, clientes)
+            self.banco.registrar("pos_servico", inicio, True, contagens={"clientes": len(clientes)})
+            return {"data": d.isoformat(), "clientes": len(clientes)}
+        except Exception as e:
+            erro = f"{type(e).__name__}: {str(e)[:400]}"
+            log.warning("pos_servico falhou: %s", erro)
+            try:
+                self.banco.registrar("pos_servico", inicio, False, erro)
+            except Exception:
+                pass
+            if type(e).__name__ == "LoginFalhou":
+                self.falhas_login, self.ultima_falha = 3, self.agora()
+                self.estado["login"] = "pos_servico: login falhou; PARADO"
+            self._sair()
+            return {"erro": erro}
+        finally:
+            self.estado["rodando"] = None
+            s.PROGRESSO.clear()
+
+    def pedir_pos_servico(self, dia: str, limite: float = 180.0) -> dict:
+        pronto, resultado = threading.Event(), {}
+        self.fila.put((("pos_servico", dia), pronto, resultado))
+        if not pronto.wait(limite):
+            return {"erro": f"passou de {int(limite)} s (continua rodando; veja o painel depois)"}
+        return resultado
+
     def pedir_reativacao(self, dia: str, limite: float = 240.0) -> dict:
         """Teste pela pagina /tentar-reativacao: le UM dia passado e mostra so contagens."""
         pronto, resultado = threading.Event(), {}
@@ -181,6 +223,8 @@ class Rotina:
     def passo(self) -> None:
         if self.falhas_login < 3 and self.reativacao_devida(self.agora()):
             self.rodar_reativacao()
+        if self.falhas_login < 3 and self.pos_servico_devida(self.agora()):
+            self.rodar_pos_servico()
         if os.environ.get("CONEXAO_ROTINAS", "0") != "1":
             return  # modo pontual (De 11/12): sem cargas automaticas; so testes e consultas pedidas
         if self.falhas_login >= 3:
@@ -339,6 +383,10 @@ class Rotina:
                 telefone, pronto, resultado = self.fila.get_nowait()
             except queue.Empty:
                 return
+            if isinstance(telefone, tuple) and telefone[0] == "pos_servico":
+                resultado.update(self.rodar_pos_servico(telefone[1]))
+                pronto.set()
+                continue
             if isinstance(telefone, tuple) and telefone[0] == "reativacao":
                 resultado.update(self.rodar_reativacao(telefone[1]))
                 pronto.set()
