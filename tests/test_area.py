@@ -124,3 +124,10 @@ def test_bairro_de_regional_de_outra_unidade_nunca_vira_nosso():
     assert r["resultado"] == "outra_unidade" and "Prado" in r["unidade"]
     r = classificar_endereco("Belo Horizonte", "João Pinheiro", (-43.993, -19.909), areas_do_mapa())
     assert r["resultado"] == "outra_unidade"
+
+
+def test_distancia_ate_a_area():
+    from area import distancia_km
+    quadrado = {"nome": "x", "aneis": [[(0.0, 0.0), (0.01, 0.0), (0.01, 0.01), (0.0, 0.01)]]}
+    assert distancia_km((0.005, 0.005), quadrado) == 0.0
+    assert 1.0 < distancia_km((0.02, 0.005), quadrado) < 1.2  # ~1,1 km a leste

@@ -99,3 +99,74 @@ def consultar(pedido: dict, cidade: str = "") -> str:
     except Exception:
         log.warning("Google Maps (%s) indisponivel", tipo)
     return ""
+
+
+# ------------------------------------------------------------ uso da equipe (pagina /rota)
+
+def _reais(valor: dict) -> str:
+    try:
+        total = int(valor.get("units") or 0) + int(valor.get("nanos") or 0) / 1e9
+        return f"R$ {total:.2f}".replace(".", ",")
+    except (TypeError, ValueError):
+        return ""
+
+
+def resumo_rota(origem: str, destino: str, post=_post) -> dict:
+    """Para a equipe: onibus (tempo, tarifa, linhas) e carro com transito agora, com previsao de chegada."""
+    import time as _t
+    if not _chave():
+        return {"erro": "Google Maps desligado (sem GOOGLE_MAPS_KEY)."}
+    saida: dict = {"origem": origem, "destino": destino}
+    agora = _t.time()
+    try:
+        bus = post({"origin": {"address": origem}, "destination": {"address": destino}, "travelMode": "TRANSIT",
+                    "languageCode": "pt-BR", "regionCode": "BR"},
+                   "routes.duration,routes.travelAdvisory.transitFare,routes.distanceMeters")
+        r = (bus.get("routes") or [{}])[0]
+        if r:
+            m = _minutos(r.get("duration", "0s"))
+            saida["onibus_min"] = m
+            saida["onibus_tarifa"] = _reais((r.get("travelAdvisory") or {}).get("transitFare") or {})
+            saida["onibus_chegada"] = _t.strftime("%H:%M", _t.gmtime(agora - 3 * 3600 + m * 60))
+            saida["onibus_rota"] = rota_onibus(origem, destino, post)
+    except Exception:  # noqa: BLE001
+        saida["onibus_erro"] = "sem rota de ônibus agora"
+    try:
+        carro = post({"origin": {"address": origem}, "destination": {"address": destino}, "travelMode": "DRIVE",
+                      "routingPreference": "TRAFFIC_AWARE", "languageCode": "pt-BR"},
+                     "routes.duration,routes.staticDuration,routes.distanceMeters")
+        r = (carro.get("routes") or [{}])[0]
+        if r:
+            m = _minutos(r.get("duration", "0s"))
+            saida["carro_min"] = m
+            saida["carro_sem_transito_min"] = _minutos(r.get("staticDuration", "0s"))
+            saida["distancia_km"] = round((r.get("distanceMeters") or 0) / 1000, 1)
+            saida["carro_chegada"] = _t.strftime("%H:%M", _t.gmtime(agora - 3 * 3600 + m * 60))
+    except Exception:  # noqa: BLE001
+        saida["carro_erro"] = "sem rota de carro agora"
+    return saida
+
+
+# ------------------------------------------------- preparado para o Conexao (profissional mais perto)
+
+MATRIZ_URL = "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix"
+
+
+def ordenar_por_tempo(origens: list[tuple[str, str]], destino: str, modo: str = "TRANSIT", post=None) -> list[dict]:
+    """origens = [(id_interno, endereco)]. Devolve [{id, minutos}] do mais perto ao mais longe.
+    Uso interno da equipe/agente: nunca mostrar nome ou endereco da profissional ao cliente."""
+    if not _chave() or not origens:
+        return []
+    corpo = {"origins": [{"waypoint": {"address": e}} for _, e in origens[:25]],
+             "destinations": [{"waypoint": {"address": destino}}], "travelMode": modo}
+    if post is None:
+        r = httpx.post(MATRIZ_URL, json=corpo, timeout=TEMPO_S * 2, headers={
+            "X-Goog-Api-Key": _chave(), "X-Goog-FieldMask": "originIndex,duration,condition",
+            "Content-Type": "application/json"})
+        r.raise_for_status()
+        itens = r.json()
+    else:
+        itens = post(corpo)
+    saida = [{"id": origens[i["originIndex"]][0], "minutos": _minutos(i.get("duration", "0s"))}
+             for i in itens if i.get("condition") == "ROUTE_EXISTS" and "originIndex" in i]
+    return sorted(saida, key=lambda x: x["minutos"])

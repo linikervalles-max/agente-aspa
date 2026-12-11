@@ -42,9 +42,9 @@ def corpo(texto=None, tipo="text", context=None, attachment=None):
 
 
 def test_primeira_mensagem_cria_contexto_e_responde():
-    cli = ClienteFalso([decisao(["Olá! Aqui é da Maria Brasileira. Como posso ajudar?"])])
+    cli = ClienteFalso([decisao(["Olá! Aqui é da Maria Brasileira. Como posso te chamar?"])])
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Oi, quero orçamento"))
-    assert out["messages"] == [{"text": "Olá! Aqui é da Maria Brasileira. Como posso ajudar?"}]
+    assert out["messages"] == [{"text": "Olá! Aqui é da Maria Brasileira. Como posso te chamar?"}]
     assert "variable" not in out
     assert out["context"]["historico"][0] == {"de": "cliente", "texto": "Oi, quero orçamento"}
 
@@ -155,7 +155,23 @@ def test_conversa_parada_ha_muito_tempo_recomeca():
     assert len(ctx2["historico"]) == 2 and ctx2["anterior"]["terminou"] == "parada"
 
 
-def test_cliente_volta_logo_apos_transferir_continua_a_mesma_conversa():
+def test_mensagem_depois_de_transferir_e_atendimento_novo():
+    # O Aspa encerra o bot ao receber a variable: o que volta depois e conversa nova.
+    cli = ClienteFalso([decisao(["Vou te passar pro RH."], destino="candidata", resumo="quer vaga"),
+                        decisao(["Recebi, tudo certo por aqui."])])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("quero trabalhar com vocês"))
+    out2 = ag.processar(corpo("teste de áudio", context=out1["context"]))
+    ctx = out2["context"]
+    assert ctx["anterior"]["destino"] == "candidata" and len(ctx["historico"]) == 2
+    enviado = json.dumps(cli.chamadas[1]["messages"], ensure_ascii=False)
+    assert "já foi encaminhada" not in enviado and "mantenha o mesmo destino" not in enviado
+    assert not out2.get("variable")
+
+
+def test_com_janela_apos_transferencia_continua_a_mesma_conversa(monkeypatch):
+    import agente
+    monkeypatch.setattr(agente, "HORAS_APOS_TRANSFERENCIA", 4.0)
     cli = ClienteFalso([decisao(["Sinto muito."], destino="reclamacao", resumo="atraso"),
                         decisao(["Já estou vendo isso."], destino="reclamacao")])
     ag = AgenteAspa(cliente=cli, documento="doc")
@@ -291,6 +307,12 @@ def test_promessa_de_retorno_passa_para_a_equipe():
     assert out["variable"] == "humano" and out["context"]["resumo_para_equipe"]
 
 
+def test_promessa_com_pergunta_continua_a_conversa():
+    cli = ClienteFalso([decisao(["A equipe confere a agenda da Francisca e te retorno aqui. Prefere manhã ou tarde?"])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("a Francisca pode terça?"))
+    assert not out.get("variable")
+
+
 def test_area_consultada_com_regra_antiga_e_conferida_de_novo():
     import time
     velho = {"v": 1, "phone": "5531999990000", "historico": [{"de": "cliente", "texto": "30530020"}],
@@ -360,3 +382,41 @@ def test_dados_sensiveis_saem_mascarados():
     assert "529.***.***-25" in t and "j***@gmail.com" in t and "(31) ****-6655" in t
     from agente import mascarar_dados_sensiveis
     assert "(31) 99810-6001" in mascarar_dados_sensiveis("liga na Prado: (31) 99810-6001")
+
+
+def test_aviso_de_privacidade_so_na_primeira_resposta_do_contato(monkeypatch):
+    import agente
+    monkeypatch.setattr(agente, "AVISO_PRIVACIDADE", "AVISO-LGPD")
+    cli = ClienteFalso([decisao(["Oi! Como posso te chamar?"]), decisao(["Qual o bairro?"])])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("Oi"))
+    assert out1["messages"] == [{"text": "Oi! Como posso te chamar?\n\nAVISO-LGPD"}]
+    out2 = ag.processar(corpo("Carla", context=out1["context"]))
+    assert all("AVISO-LGPD" not in m["text"] for m in out2["messages"])
+    # conversa nova do mesmo contato não repete o aviso
+    novo = agente.iniciar_conversa_se_preciso({**out2["context"], "ultima_em": 1}, "5531", 10**10)
+    assert novo["privacidade_avisada"] is True
+
+
+def test_tira_oferta_de_ajuda():
+    from agente import _menos_robo
+    assert _menos_robo(["Oi, boa tarde! Aqui é da Maria Brasileira. Em que posso te ajudar?"], []) == [
+        "Oi, boa tarde! Aqui é da Maria Brasileira."]
+    assert _menos_robo(["Fica R$ 245. Posso te ajudar em mais alguma coisa?"], []) == ["Fica R$ 245."]
+    assert _menos_robo(["Como posso ajudar?"], []) == ["Como posso ajudar?"]  # sozinha, não some
+    assert _menos_robo(["Como posso te chamar?"], []) == ["Como posso te chamar?"]
+
+
+def test_desfecho_favoravel_transfere_com_quadro():
+    cli = ClienteFalso([decisao(["Ótimo!"], nome="Ana", servico="diária 6h", tamanho="70 m²", data_desejada="terça",
+                                endereco="Rua A, 10, Eldorado, Contagem")])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("combinado, pode agendar"))
+    assert out["variable"] == "orcamento"
+    assert out["summary"].startswith("📋 RESUMO DO AGENTE") and "diária 6h" in out["summary"]
+    assert "summary" not in json.dumps(out["messages"])  # quadro nunca vai ao cliente
+
+
+def test_combinado_sem_servico_nao_transfere():
+    cli = ClienteFalso([decisao(["Qual serviço você quer?"])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("combinado"))
+    assert not out.get("variable")

@@ -42,3 +42,27 @@ def test_fluxo_da_prestadora_avisa_o_modelo():
     cli = ClienteFalso([decisao(["Me passa onde você tá agora?"])])
     AgenteAspa(cliente=cli, documento="doc").processar({**corpo("como chego no atendimento?"), "_publico": "prestadora"})
     assert "PROFISSIONAL DA NOSSA EQUIPE" in json.dumps(cli.chamadas[0]["messages"], ensure_ascii=False)
+
+
+def test_resumo_rota_onibus_e_carro(monkeypatch):
+    import mapas
+    monkeypatch.setenv("GOOGLE_MAPS_KEY", "x")
+
+    def post(corpo, campos):
+        if corpo["travelMode"] == "TRANSIT":
+            return {"routes": [{"duration": "2400s", "travelAdvisory": {"transitFare": {"units": "5", "nanos": 750000000}},
+                                "legs": []}]}
+        return {"routes": [{"duration": "1200s", "staticDuration": "900s", "distanceMeters": 8300}]}
+    r = mapas.resumo_rota("A", "B", post=post)
+    assert r["onibus_min"] == 40 and r["onibus_tarifa"] == "R$ 5,75"
+    assert r["carro_min"] == 20 and r["distancia_km"] == 8.3 and r["carro_chegada"]
+
+
+def test_ordenar_por_tempo(monkeypatch):
+    import mapas
+    monkeypatch.setenv("GOOGLE_MAPS_KEY", "x")
+    itens = [{"originIndex": 0, "duration": "3000s", "condition": "ROUTE_EXISTS"},
+             {"originIndex": 1, "duration": "900s", "condition": "ROUTE_EXISTS"},
+             {"originIndex": 2, "condition": "ROUTE_NOT_FOUND"}]
+    r = mapas.ordenar_por_tempo([("a", "x"), ("b", "y"), ("c", "z")], "cliente", post=lambda c: itens)
+    assert [i["id"] for i in r] == ["b", "a"]

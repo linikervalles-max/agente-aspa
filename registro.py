@@ -94,7 +94,7 @@ def _linha(ctx: dict[str, Any], novas: list[dict[str, str]]) -> dict[str, Any]:
         "phone": str(ctx.get("phone") or ""),
         "novas": len(novas),
         "destino": ctx.get("transferido") or "",
-        "resumo": ctx.get("resumo_para_equipe") or "",
+        "resumo": ctx.get("quadro_para_equipe") or ctx.get("resumo_para_equipe") or "",
         "pedido": json.dumps(ctx.get("pedido") or {}, ensure_ascii=False),
         "area": json.dumps(ctx.get("area") or {}, ensure_ascii=False),
     }
