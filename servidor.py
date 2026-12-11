@@ -512,19 +512,34 @@ def _html_volume(v: dict) -> str:
     return tabela + nota + tab_dest + barras
 
 
+def _fichas_andamento() -> str:
+    """Bloco de contagem e andamento da página /fichas (atualizado sozinho a cada 10 s)."""
+    c = fichas.contagem()
+    p = fichas.PROGRESSO
+    html_ = (f"<p>{c.get('fichas', 0)} fichas · última atualização "
+             f"{html.escape(_brt(c.get('ultima_atualizacao')) or '-')} (horário de Brasília)</p>")
+    if p.get("total") is not None:
+        html_ += (f"<p><b>{'Processando' if p.get('rodando') else 'Última rodada'}</b> (início {html.escape(str(p.get('inicio', '')))}): "
+                  f"{p.get('feitas', 0)} de {p.get('total', 0)} telefones · {p.get('fichas', 0)} fichas · "
+                  f"{p.get('puladas', 0)} sem dado de cliente · {p.get('erros', 0)} erros.</p>")
+    return html_ + f"<p><small>Atualiza sozinho a cada 10 s · conferido às {html.escape(_agora_brt())}</small></p>"
+
+
+@app.get("/fichas/andamento", response_class=HTMLResponse)
+def fichas_andamento(request: Request) -> HTMLResponse:
+    _checar_painel(request)
+    if not fichas.ligado():
+        return HTMLResponse("<p>Desligado.</p>")
+    return HTMLResponse(_fichas_andamento())
+
+
 @app.get("/fichas", response_class=HTMLResponse)
 def fichas_painel(request: Request, tel: str = "", ok: str = "") -> HTMLResponse:
     """Fichas dos clientes tiradas das conversas antigas: importar o backup, gerar do banco, ver e apagar (LGPD)."""
     _checar_painel(request)
     if not fichas.ligado():
         return _pagina("Fichas dos clientes", "<p>Desligado (falta DATABASE_URL ou AGENTE_FICHAS=0).</p>")
-    c = fichas.contagem()
-    p = fichas.PROGRESSO
-    andamento = ""
-    if p.get("total") is not None:
-        andamento = (f"<p><b>{'Processando' if p.get('rodando') else 'Última rodada'}</b> (início {html.escape(str(p.get('inicio', '')))}): "
-                     f"{p.get('feitas', 0)} de {p.get('total', 0)} telefones · {p.get('fichas', 0)} fichas · "
-                     f"{p.get('puladas', 0)} sem dado de cliente · {p.get('erros', 0)} erros. Recarregue para atualizar.</p>")
+    andamento = _fichas_andamento()
     aviso = f"<p style='background:#e5f4e4;padding:8px'>{html.escape(ok)}</p>" if ok else ""
     ver = ""
     if tel:
@@ -533,14 +548,16 @@ def fichas_painel(request: Request, tel: str = "", ok: str = "") -> HTMLResponse
                + html.escape(json.dumps(f, ensure_ascii=False, indent=1) if f else "Nenhuma ficha para este número.") + "</pre>"
                + (f"<form method=post action='/fichas/apagar'><input type=hidden name=tel value='{html.escape(tel)}'>"
                   "<button>Apagar a ficha deste número (pedido do cliente)</button></form>" if f else ""))
-    corpo = f"""{aviso}<p>{c.get('fichas', 0)} fichas · última atualização {html.escape(_brt(c.get('ultima_atualizacao')) or '-')} (horário de Brasília)</p>{andamento}
+    corpo = f"""{aviso}<div id=andamento>{andamento}</div>
+<script>setInterval(async()=>{{try{{const r=await fetch('/fichas/andamento',{{cache:'no-store'}});
+if(r.ok)document.getElementById('andamento').innerHTML=await r.text();}}catch(e){{}}}},10000);</script>
 <h3>1. Importar o backup do Aspa (uma vez)</h3>
 <p><small>Escolha o .zip de texto do backup. Só o WhatsApp de clientes é lido; as conversas não ficam guardadas, só a ficha.</small></p>
 <input type=file id=zip accept='.zip'> <button onclick="enviar()">Importar</button> <span id=st></span>
 <script>async function enviar(){{const f=document.getElementById('zip').files[0];if(!f)return;
 document.getElementById('st').textContent='enviando...';
 const r=await fetch('/fichas/importar',{{method:'POST',body:f,headers:{{'Content-Type':'application/zip'}}}});
-document.getElementById('st').textContent=r.ok?'recebido, processando':'falhou ('+r.status+')';setTimeout(()=>location.reload(),1500);}}</script>
+document.getElementById('st').textContent=r.ok?'recebido, processando (o andamento acima atualiza a cada 10 s)':'falhou ('+r.status+')';}}</script>
 <h3>Planilhas do Conexão (Clientes, Profissionais, CSAT)</h3>
 <p><small>{html.escape(json.dumps(base_planilhas.contagem(), ensure_ascii=False))} · Envie as 3 (uma de cada vez); o tipo é reconhecido pelo cabeçalho.
 CPF, CNPJ, RG, e-mail, telefones das profissionais e nascimento são descartados na leitura.</small></p>
