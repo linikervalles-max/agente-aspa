@@ -39,6 +39,10 @@ PROMESSA_DE_RETORNO = re.compile(
     r"\b(vou|vamos|deixa eu|já vou)\s+(verificar|conferir|confirmar|checar|ver|olhar|consultar|reconfirmar)\b"
     r"|\bte (retorno|aviso|falo|respondo|dou (um )?retorno)\b|\bretorno aqui\b|\bem confer[êe]ncia\b"
     r"|\bassim que (tiver|fechar|souber)\b", re.IGNORECASE)
+# Cliente topou: a conversa termina com a equipe (pedido de De, 11/12).
+DESFECHO_FAVORAVEL = re.compile(
+    r"\b(combinado|fechado|fechou|pode (agendar|fechar|marcar|confirmar|reservar)|quero (fechar|agendar|marcar|contratar)"
+    r"|vamos fechar|pode ser sim|bora fechar|t[aá] fechado|negócio fechado)\b", re.IGNORECASE)
 MAX_HISTORICO = 30  # mensagens guardadas no context
 # O Aspa guarda o context por contato, mesmo depois de transferir. Conversa nova
 # comeca quando a anterior foi transferida ou ficou parada por este tempo.
@@ -248,6 +252,7 @@ Quando transferir (destino diferente de "continuar"):
 - Cliente elogiou um atendimento já feito: mande o convite de avaliação e use "elogio".
 - Pergunta que você não consegue responder com o documento: "sem_informacao".
 - Pedido qualificado que precisa de valor fora da tabela, visita técnica ou contrato: "orcamento".
+- DESFECHO FAVORÁVEL: sempre que o cliente topar (ex.: "combinado", "pode agendar", "pode fechar", "fechado", "quero fechar a diária", "pode marcar"), use "orcamento" NESTA resposta, mesmo que ainda falte algum dado: a equipe finaliza. Sua mensagem confirma em primeira pessoa que já está encaminhando (ex.: "Ótimo! Já estou passando pra agendar e te confirmo por aqui."). Ponha no resumo_para_equipe o que ficou combinado e o que falta.
 - Cliente pede para falar com uma pessoa, ou você não tem certeza do que fazer: "humano".
 - Ao transferir, a conversa continua com outra pessoa da equipe sem o cliente perceber a troca. Sua última mensagem só fecha o assunto em primeira pessoa, sem anunciar transferência (ex.: orçamento: "Vou montar o valor e te mando aqui"; reclamação: "Sinto muito. Já passei pra nossa área de qualidade, eles te respondem aqui."). O resumo_para_equipe traz tudo o que foi coletado.
 
@@ -313,6 +318,34 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
             "historico": ctx.get("historico", [])[-MAX_HISTORICO:],
         }
     return novo
+
+
+ROTULOS_DESTINO = {"orcamento": "Orçamento / fechamento", "reclamacao": "Reclamação", "cancelamento": "Cancelamento",
+                   "alteracao_data": "Alterar data", "financeiro": "Financeiro", "candidata": "Candidata a vaga",
+                   "prestadora": "Profissional da equipe", "elogio": "Elogio", "humano": "Pediu atendente",
+                   "sem_informacao": "Sem informação no contexto", "fora_area": "Fora da área"}
+
+
+def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
+    """Quadro curto para a atendente (nunca vai ao cliente): o que foi coletado e o que fazer."""
+    p = ctx.get("pedido") or {}
+    a = ctx.get("area") or {}
+    linhas = [f"📋 RESUMO DO AGENTE: {ROTULOS_DESTINO.get(destino, destino)}"]
+
+    def add(rotulo: str, valor: Any) -> None:
+        if valor not in (None, "", 0):
+            linhas.append(f"{rotulo}: {valor}")
+    add("Cliente", (ctx.get("cliente_nome") or p.get("nome") or "") + (f" (tel. final {phone[-4:]})" if phone else ""))
+    add("Empresa", p.get("empresa"))
+    add("Serviço", " · ".join(x for x in (p.get("servico"), p.get("tipo_espaco"), p.get("tamanho")) if x))
+    add("Data desejada", p.get("data_desejada"))
+    add("Endereço", p.get("endereco") or ", ".join(x for x in (p.get("bairro"), p.get("cidade")) if x))
+    if a.get("resultado"):
+        add("Área", f"{a.get('resultado')} {a.get('unidade', '')}".strip()
+            + (f" · {a['distancia_da_nossa_area_km']} km da nossa área" if a.get("distancia_da_nossa_area_km") else ""))
+    add("Fotos recebidas", p.get("fotos_recebidas"))
+    add("Resumo", ctx.get("resumo_para_equipe"))
+    return "\n".join(linhas)
 
 
 def _conteudo_do_cliente(message: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
@@ -827,9 +860,15 @@ class AgenteAspa:
             destino = "orcamento" if (ctx["pedido"].get("servico") or "") else "humano"
             decisao["resumo_para_equipe"] = decisao.get("resumo_para_equipe") or (
                 "O agente prometeu verificar e retornar ao cliente. Ler a conversa e responder.")
+        if (destino == "continuar" and (ctx["pedido"].get("servico") or "")
+                and DESFECHO_FAVORAVEL.search(ctx.get("_ultimo_cliente") or "")):
+            destino = "orcamento"
+            decisao["resumo_para_equipe"] = (decisao.get("resumo_para_equipe") or "") + " Cliente topou fechar: finalizar o agendamento."
         if destino in DESTINOS:
             ctx["resumo_para_equipe"] = decisao.get("resumo_para_equipe", "")
             ctx["transferido"] = destino
             saida["variable"] = destino
+            ctx["quadro_para_equipe"] = quadro_resumo(ctx, destino, phone)
+            saida["summary"] = ctx["quadro_para_equipe"]  # so para a equipe; o Aspa ignora se nao usar o campo
         log.info("phone=%s destino=%s tempo=%.1fs", phone[-4:], destino, time.monotonic() - inicio)
         return saida

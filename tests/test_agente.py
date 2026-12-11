@@ -405,3 +405,18 @@ def test_tira_oferta_de_ajuda():
     assert _menos_robo(["Fica R$ 245. Posso te ajudar em mais alguma coisa?"], []) == ["Fica R$ 245."]
     assert _menos_robo(["Como posso ajudar?"], []) == ["Como posso ajudar?"]  # sozinha, não some
     assert _menos_robo(["Como posso te chamar?"], []) == ["Como posso te chamar?"]
+
+
+def test_desfecho_favoravel_transfere_com_quadro():
+    cli = ClienteFalso([decisao(["Ótimo!"], nome="Ana", servico="diária 6h", tamanho="70 m²", data_desejada="terça",
+                                endereco="Rua A, 10, Eldorado, Contagem")])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("combinado, pode agendar"))
+    assert out["variable"] == "orcamento"
+    assert out["summary"].startswith("📋 RESUMO DO AGENTE") and "diária 6h" in out["summary"]
+    assert "summary" not in json.dumps(out["messages"])  # quadro nunca vai ao cliente
+
+
+def test_combinado_sem_servico_nao_transfere():
+    cli = ClienteFalso([decisao(["Qual serviço você quer?"])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("combinado"))
+    assert not out.get("variable")
