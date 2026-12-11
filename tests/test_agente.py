@@ -452,3 +452,17 @@ def test_preferencias_do_cliente_sao_lembradas_e_sugeridas():
     ant = out2["context"]["conhecidos"]["pedidos_anteriores"]
     assert ant[-1] == {"servico": "diária 6h", "turno": "manhã", "profissional": "Evelyn"}
     assert "SUGIRA o mais frequente" in json.dumps(cli.chamadas[1], ensure_ascii=False)
+
+
+def test_foto_vai_para_o_modelo_e_analise_vai_so_para_a_equipe():
+    d = decisao(["Pelas fotos, parece uns 70 m². A diária de 6h deve atender. Confirma o tamanho?"])
+    d["analise_foto"] = "Apartamento ~70 m² (confiança média), sujeira leve; sugerir 6h."
+    d2 = decisao(["Ótimo! Já estou passando para agendar."], destino="orcamento", servico="diária 6h")
+    cli = ClienteFalso([d, d2])
+    ag = AgenteAspa(cliente=cli, documento="doc")
+    out1 = ag.processar(corpo("", tipo="image", attachment={"url": "https://exemplo/foto.jpg"}))
+    enviado = json.dumps(cli.chamadas[0]["messages"], ensure_ascii=False)
+    assert '"type": "image"' in enviado and "https://exemplo/foto.jpg" in enviado
+    assert "~70 m²" not in json.dumps(out1["messages"], ensure_ascii=False)
+    out2 = ag.processar(corpo("combinado", context=out1["context"]))
+    assert "Análise da foto 1" in out2["summary"] and "~70 m²" in out2["summary"]

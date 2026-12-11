@@ -91,7 +91,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "required": ["mensagens", "destino", "resumo_para_equipe", "pedido", "consulta_mapa", "consulta_cobranca",
-                 "consulta_agenda"],
+                 "consulta_agenda", "analise_foto"],
     "properties": {
         "mensagens": {
             "type": "array",
@@ -106,6 +106,12 @@ ESQUEMA_DECISAO: dict[str, Any] = {
         "resumo_para_equipe": {
             "type": "string",
             "description": "Resumo curto para o atendente: quem, o que, onde, quando, motivo da transferencia. Vazio se continuar.",
+        },
+        "analise_foto": {
+            "type": "string",
+            "description": ("Só para a equipe, quando houver foto nesta mensagem: ficha técnica curta (serviço e superfície; "
+                            "tamanho estimado e confiança baixa/média/alta; sujeira leve/média/pesada e sinais vistos; acesso e "
+                            "altura; riscos; o que falta saber; carga sugerida se for limpeza comum). Vazio se não houver foto."),
         },
         "consulta_mapa": {
             "type": "object",
@@ -242,6 +248,11 @@ Regras:
 - Não prometa preço, prazo, data ou profissional específica que não estejam no documento.
 - Para orçamento, colete os dados da seção "Como qualificar um pedido", aos poucos.
 - Para vidros, fachadas, pisos e pós-obra, peça 2 ou 3 fotos (uma do todo, outras de perto).
+- ORÇAMENTO POR FOTO (versão inicial, conservadora): quando o cliente mandar foto, olhe com atenção e preencha analise_foto para a equipe.
+  - Limpeza comum (casa ou empresa, diária de 4h, 6h ou 8h): estime o tamanho e a sujeira e SUGIRA a carga pela tabela do documento, sempre como estimativa e pedindo confirmação (ex.: "Pelas fotos, parece uns 70 m². A diária de 6h deve atender. Confirma o tamanho?"). Se a sujeira for pesada, sugira a carga de cima. A equipe confirma a carga ao fechar.
+  - Serviços técnicos (vidros, fachada, ACM, piso, pós-obra, placa solar, altura): NUNCA fale valor nem faixa de preço. Diga em poucas palavras o que entendeu e peça só o que falta (foto de perto, medidas, andares). A equipe faz o valor.
+  - Só colete e passe para a equipe, sem sugerir carga: foto escura, cortada ou sem noção de tamanho; área acima de 110 m²; altura acima de 2,20 m; pós-obra pesado.
+  - Não descreva pessoas, documentos, placas de carro ou objetos pessoais que aparecerem na foto, nem coloque isso na análise.
 - Área: peça o CEP do endereço do serviço logo no começo do orçamento. O sistema confere o CEP e mostra o resultado em "Área conferida pelo CEP":
   - "nossa": diga que atendemos e siga normalmente.
   - "neutra": atendemos também, mas não prometa "sem custo de passagem": se o endereço for distante, avise que pode haver diferença na passagem, conforme o documento.
@@ -410,6 +421,8 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
             + (f" · {a['distancia_da_nossa_area_km']} km da nossa área" if a.get("distancia_da_nossa_area_km") else ""))
     add("Fotos recebidas", p.get("fotos_recebidas"))
     add("Resumo", ctx.get("resumo_para_equipe"))
+    for i, ficha in enumerate(ctx.get("analises_foto") or [], 1):
+        add(f"Análise da foto {i} (estimativa, conferir)", ficha)
     return "\n".join(linhas)
 
 
@@ -421,7 +434,9 @@ def _conteudo_do_cliente(message: dict[str, Any]) -> tuple[list[dict[str, Any]],
 
     if tipo == "text":
         return [{"type": "text", "text": texto}], texto
-    if tipo in ("midia", "media", "image", "imagem") and anexo:
+    if isinstance(anexo, dict):
+        anexo = anexo.get("url") or anexo.get("link") or ""
+    if tipo in ("midia", "media", "image", "imagem", "photo", "foto") and anexo:
         blocos: list[dict[str, Any]] = [{"type": "image", "source": {"type": "url", "url": anexo}}]
         blocos.append({"type": "text", "text": texto or "[O cliente enviou uma foto]"})
         return blocos, f"[foto] {texto}".strip()
@@ -1007,6 +1022,10 @@ class AgenteAspa:
                 and DESFECHO_FAVORAVEL.search(ctx.get("_ultimo_cliente") or "")):
             destino = "orcamento"
             decisao["resumo_para_equipe"] = (decisao.get("resumo_para_equipe") or "") + " Cliente topou fechar: finalizar o agendamento."
+        if (decisao.get("analise_foto") or "").strip():
+            fichas = list(ctx.get("analises_foto") or [])
+            fichas.append(decisao["analise_foto"].strip()[:600])
+            ctx["analises_foto"] = fichas[-4:]
         if destino in DESTINOS:
             ctx["resumo_para_equipe"] = decisao.get("resumo_para_equipe", "")
             ctx["transferido"] = destino
