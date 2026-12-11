@@ -225,6 +225,14 @@ class _Pagina(BaseHTTPRequestHandler):
                           "clientes": sit.get("conexao_clientes"), "ultimas": (sit.get("execucoes") or [])[:4],
                           "erro_banco": sit.get("erro_banco")}
             self._enviar(200, json.dumps(resumo, ensure_ascii=False).encode(), "text/plain; charset=utf-8")
+        elif self.path.split("?")[0] == "/ip":
+            # endereco de saida deste servidor (para a franqueadora liberar no Conexao, se for o caso)
+            import urllib.request as _u
+            try:
+                ip = _u.urlopen("https://api.ipify.org", timeout=10).read().decode()[:60]
+            except Exception as e:
+                ip = f"nao consegui descobrir ({type(e).__name__})"
+            self._enviar(200, f"IP de saida do leitor: {ip}".encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/evolucao":
             self._enviar(200, _pagina_evolucao().encode(), "text/html; charset=utf-8")
         elif self.path.split("?")[0] == "/tentar-login" and ok and _ROTINA:
