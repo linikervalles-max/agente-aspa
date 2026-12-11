@@ -321,6 +321,20 @@ def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: li
 
     sit = [situacao(p) for p in profissionais]
     saida = {"livres": sit.count("livre"), "a_conferir": sit.count("a_conferir")}
+    # sugestoes pelo primeiro nome (so isso): perfil compativel primeiro, depois agenda livre sem preferencia
+    # no cadastro; a ordem gira por dia para nao oferecer sempre as mesmas
+    import hashlib
+
+    def _ordem(i: int) -> str:
+        return hashlib.md5(f"{dia.isoformat()}-{profissionais[i].get('id')}".encode()).hexdigest()
+
+    sugest = []
+    for tipo_sit in ("livre", "a_conferir"):
+        for i in sorted((i for i, x in enumerate(sit) if x == tipo_sit), key=_ordem):
+            nome = (str(profissionais[i].get("nome") or "").split() or [""])[0].capitalize()
+            if nome and nome not in [n for n, _ in sugest]:
+                sugest.append((nome, tipo_sit))
+    saida["sugestoes"] = sugest[:3]
     if alvo:
         achadas = _achar_profissional(alvo, profissionais)
         if not achadas:
@@ -440,8 +454,12 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = Fals
         alvo = r.get("alvo")
         extra["profissional"] = {"livre": "livre", "a_conferir": "livre_conferir", "nao_encontrada": "nao_encontrada",
                                  "mais_de_uma": "mais_de_uma"}.get(alvo, "indisponivel")
+    extra["sugestoes"] = [n for n, _ in r.get("sugestoes") or []]
     if r["livres"] >= max(1, int(perfil.get("profissionais") or 1)):
         return {"resultado": "ha_vaga", "motivo": "", **extra}
+    if r["a_conferir"]:
+        # agenda livre, so falta a preferencia no cadastro: o agente oferece, a equipe confirma ao fechar
+        return {"resultado": "ha_vaga", "motivo": "agenda livre; preferência do cadastro a conferir", **extra}
     if r["a_conferir"]:
         return {"resultado": "equipe_confirma", "motivo": "há profissionais com perfil a conferir", **extra}
     return {"resultado": "sem_vaga", "motivo": "", **extra}
@@ -449,6 +467,12 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = Fals
 
 def descrever_vagas(data_iso: str, turnos: list[str], r: dict, profissional: str = "") -> str:
     texto = _descrever_vagas(data_iso, turnos, r)
+    nomes = [n for n in r.get("sugestoes") or [] if n]
+    if r.get("resultado") == "ha_vaga" and nomes:
+        texto += (" Profissionais com agenda livre nesse dia e turno (só o primeiro nome, nesta ordem): "
+                  + ", ".join(nomes) + ". Quando o cliente aceitar outra profissional ou não tiver preferência, "
+                  "sugira UMA delas pelo primeiro nome (ex.: \"A " + nomes[0] + " tem agenda livre na quinta à tarde. "
+                  "Pode ser com ela?\"). Nunca diga nada além do primeiro nome.")
     nome = (profissional or "").strip().split()[0].capitalize() if (profissional or "").strip() else ""
     if nome and r.get("profissional") == "livre":
         texto += (f" A profissional que o cliente citou ({nome}) ESTÁ livre nesse dia e turno: pode dizer que ela "

@@ -59,7 +59,7 @@ def test_vaga_respeita_grade_folga_e_perfil():
                              [prof(14, habilidades=["Passadeira"])], [], TURNOS)["livres"] == 1
     sem_pref = prof(15, preferencia=None)
     r = cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "empresa"}, [sem_pref], [], TURNOS)
-    assert r == {"livres": 0, "a_conferir": 1}
+    assert {k: r[k] for k in ("livres", "a_conferir")} == {"livres": 0, "a_conferir": 1}
     inativa = prof(16, ativo=False)
     assert cx.calcular_vagas(QUINTA, ["manha"], {}, [inativa], [], TURNOS)["livres"] == 0
 
@@ -302,3 +302,13 @@ def test_leitor_demorou_diz_que_esta_conferindo(monkeypatch):
     assert "LEITOR_TOKEN" in cx.ler_dia_no_leitor(d)
     t = cx.descrever_vagas("2026-12-14", ["tarde"], {"resultado": "equipe_confirma", "motivo": "lendo", "lendo": True})
     assert "sendo lida" in t and "PRÓXIMA" in t
+
+
+def test_sugere_profissional_livre_pelo_primeiro_nome():
+    profs = [prof(7, nome="Francisca Silva"), prof(8, nome="Ana Souza"), prof(9, nome="Rita Lima", preferencia=None)]
+    agenda = [{"turnos": ["Manhã"], "profissionais": [{"id": 7}]}]
+    r = cx.calcular_vagas(QUINTA, ["manha"], {}, profs, agenda, TURNOS)
+    nomes = [n for n, _ in r["sugestoes"]]
+    assert "Francisca" not in nomes and nomes[0] == "Ana" and "Rita" in nomes  # perfil ok antes de "a conferir"
+    t = cx.descrever_vagas("2026-12-17", ["manha"], {"resultado": "ha_vaga", "sugestoes": ["Ana", "Rita"]})
+    assert "Ana, Rita" in t and "primeiro nome" in t and "Souza" not in t
