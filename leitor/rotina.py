@@ -56,6 +56,7 @@ class Rotina:
     # ------------------------------------------------------------------ sessao
     def _entrar(self) -> None:
         self._sair()
+        s.progresso("entrando no Conexao")
         self._get, self._fechar = self.abrir()
 
     def _sair(self) -> None:
@@ -172,6 +173,7 @@ class Rotina:
                     "; PARADO ate novo deploy (confira CONEXAO_USUARIO/CONEXAO_SENHA)" if self.falhas_login >= 3 else ""))
         finally:
             self.estado["rodando"] = None
+            s.PROGRESSO.clear()
 
     # ------------------------------------------------------------------ consulta pontual
     def liberar_login(self) -> str:

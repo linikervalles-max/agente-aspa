@@ -89,6 +89,14 @@ def dados(corpo: Any) -> list[dict]:
     return []
 
 
+PROGRESSO: dict[str, Any] = {}  # passo atual, para a pagina /evolucao (so contagens)
+
+
+def progresso(etapa: str, feitos: int | None = None, total: int | None = None) -> None:
+    PROGRESSO.update({"etapa": etapa, "feitos": feitos, "total": total, "desde": time.time()}
+                     if PROGRESSO.get("etapa") != etapa else {"feitos": feitos, "total": total or PROGRESSO.get("total")})
+
+
 FORMATOS: dict[str, Any] = {}  # ultima "cara" de cada lista (so chaves e tamanhos), para diagnostico
 
 
@@ -134,6 +142,10 @@ def paginas(get: Get, caminho: str, params: dict, tamanho: int = 50, maximo: int
         corpo = _chamar(get, caminho, {**params, "page[size]": str(tamanho), "page[number]": str(n)})
         itens = dados(corpo)
         if n == 1:
+            try:
+                PROGRESSO["total"] = int(corpo["meta"]["page"]["count"])
+            except Exception:
+                pass
             FORMATOS[caminho.rsplit("/", 1)[-1] + "".join(f"[{v}]" for k, v in params.items() if k == "filter[status]")] = _cara(corpo)
         yield from itens
         meta = (corpo.get("meta") or {}).get("page") if isinstance(corpo, dict) else None
@@ -308,6 +320,7 @@ def coletar_agenda(get: Get, hoje: date, dias: int = 30, entre: Callable[[], Non
     turnos: dict = {}
     fim = hoje + timedelta(days=dias)
     for status in ABAS:
+        progresso(f"agenda: aba {ABAS[status]}", len(linhas))
         params = {"filter[start_date]": hoje.isoformat(), "filter[end_date]": fim.isoformat(),
                   "filter[status]": str(status), "sort": "attendance_date"}
         for os_ in paginas(get, f"{API}/order_services", params, entre=entre):
@@ -323,12 +336,15 @@ def coletar_agenda(get: Get, hoje: date, dias: int = 30, entre: Callable[[], Non
 
 def coletar_profissionais(get: Get, hoje: date, pausa: float = 0.2,
                           entre: Callable[[], None] | None = None) -> list[dict]:
+    progresso("profissionais: disponibilidade da semana")
     semana = dados(_chamar(get, f"{API}/weekly_schedule"))
     lista = {int(p["id"]): p for p in paginas(get, f"{API}/providers", {}, entre=entre) if p.get("id")}
     ids = {int(s["id"]) for s in semana if s.get("id")} | set(lista)
     por_id = {int(s["id"]): s for s in semana if s.get("id")}
     saida = []
+    progresso("profissionais: fichas", 0, len(ids))
     for pid in sorted(ids):
+        progresso("profissionais: fichas", len(saida), len(ids))
         ficha = objeto(_chamar(get, f"{API}/providers/{pid}"))
         if pid not in por_id:  # sem grade na weekly_schedule: le a disponibilidade da ficha
             disp = _chamar(get, f"{API}/providers/availabilities/{pid}")
@@ -350,7 +366,9 @@ def disponibilidade_bruta(corpo: Any) -> list:
 def coletar_clientes(get: Get, pausa: float = 0.15, maximo: int = 8000,
                      entre: Callable[[], None] | None = None) -> list[dict]:
     saida = []
+    progresso("clientes", 0)
     for c in paginas(get, f"{API}/clients", {}, entre=entre):
+        progresso("clientes", len(saida))
         if not c.get("id"):
             continue
         end = enderecos_de(_chamar(get, f"{API}/clients/{int(c['id'])}/addresses"))

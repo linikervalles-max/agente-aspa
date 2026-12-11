@@ -107,6 +107,51 @@ def abrir_sessao():
     return (lambda caminho, params: api_get(c, caminho, params)), fechar
 
 
+def _pagina_evolucao() -> str:
+    """Pagina simples para o celular, que se atualiza sozinha: passo atual e resultado (so contagens)."""
+    import html as _h
+    from datetime import timezone as _tz, timedelta as _td
+    import sincronizar as _s
+
+    def hora(iso: str) -> str:
+        try:
+            from datetime import datetime as _dt
+            return _dt.fromisoformat(iso).astimezone(_tz(_td(hours=-3))).strftime("%d/%m %H:%M")
+        except Exception:
+            return iso
+
+    sit = _situacao()
+    linhas = []
+    rodando = sit.get("rodando_agora")
+    if rodando:
+        p = dict(_s.PROGRESSO)
+        etapa = p.get("etapa") or rodando
+        conta = ""
+        if p.get("feitos") is not None:
+            conta = f"{p['feitos']}" + (f" de {p['total']}" if p.get("total") else "")
+            if p.get("total"):
+                pct = min(100, int(100 * p["feitos"] / max(1, p["total"])))
+                conta += f" <div style='background:#ddd;border-radius:6px'><div style='width:{pct}%;background:#2e7d32;height:14px;border-radius:6px'></div></div>"
+        decorrido = int(time.time() - p["desde"]) if p.get("desde") else 0
+        linhas.append(f"<h2>⏳ Rodando: {_h.escape(str(etapa))}</h2><p>{conta}</p>"
+                      + (f"<p>há {decorrido // 60} min {decorrido % 60} s</p>" if decorrido else ""))
+    else:
+        linhas.append("<h2>⏸️ Parado agora</h2>")
+    linhas.append(f"<p><b>Login:</b> {_h.escape(str(sit.get('login') or 'ok'))}</p>")
+    linhas.append("<p><b>No banco:</b> "
+                  f"{sit.get('conexao_agenda', '?')} atendimentos, {sit.get('conexao_profissionais', '?')} profissionais, "
+                  f"{sit.get('conexao_clientes', '?')} clientes</p>")
+    linhas.append("<h3>Últimas rodadas</h3><ul>")
+    for e in (sit.get("execucoes") or [])[:8]:
+        cont = {k: v for k, v in (e.get("contagens") or {}).items() if k != "formatos"}
+        texto = ", ".join(f"{k} {v}" for k, v in cont.items()) if e.get("ok") else _h.escape((e.get("erro") or "")[:140])
+        linhas.append(f"<li>{'✅' if e.get('ok') else '❌'} {hora(e.get('fim', ''))} {e.get('tipo')}: {texto}</li>")
+    linhas.append("</ul><p style='color:#888'>Atualiza sozinha a cada 5 segundos.</p>")
+    return ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+            "<meta http-equiv=refresh content=5><title>Leitor do Conexão</title>"
+            "<body style='font-family:sans-serif;font-size:17px;margin:16px'>" + "".join(linhas) + "</body>")
+
+
 def _situacao() -> dict:
     if not _ROTINA:
         return {}
@@ -180,6 +225,8 @@ class _Pagina(BaseHTTPRequestHandler):
                           "clientes": sit.get("conexao_clientes"), "ultimas": (sit.get("execucoes") or [])[:4],
                           "erro_banco": sit.get("erro_banco")}
             self._enviar(200, json.dumps(resumo, ensure_ascii=False).encode(), "text/plain; charset=utf-8")
+        elif self.path.split("?")[0] == "/evolucao":
+            self._enviar(200, _pagina_evolucao().encode(), "text/html; charset=utf-8")
         elif self.path.split("?")[0] == "/tentar-login" and ok and _ROTINA:
             self._enviar(200, _ROTINA.liberar_login().encode(), "text/plain; charset=utf-8")
         elif not ok:
