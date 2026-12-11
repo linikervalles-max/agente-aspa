@@ -31,6 +31,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 import asaas
+import conexao_db
 import registro
 import transcricao
 from fastapi.concurrency import run_in_threadpool
@@ -576,22 +577,78 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
     itens.append(("Google Maps", "ok" if os.environ.get("GOOGLE_MAPS_KEY") else "desligado",
                   "ligado" if os.environ.get("GOOGLE_MAPS_KEY") else "desligado (por escolha)", ""))
 
-    leitor = os.environ.get("LEITOR_URL", "").rstrip("/")
-    if not leitor:
-        itens.append(("Leitor do Conexão", "desligado", "agente ainda não ligado ao leitor (falta LEITOR_URL)",
-                      "Quando o leitor estiver carregando os dados, criar LEITOR_URL e LEITOR_TOKEN no agente."))
-    else:
-        try:
-            import httpx
-            r = httpx.get(leitor + "/saude", timeout=6)
-            dados = r.json() if r.status_code == 200 else {}
-            resumo = ", ".join(f"{html.escape(str(k))}: {html.escape(str(v))[:60]}" for k, v in list(dados.items())[:10]) or f"HTTP {r.status_code}"
-            txt = json.dumps(dados, ensure_ascii=False).lower()
-            cor = "erro" if r.status_code != 200 or "falhou" in txt or "erro" in txt else "ok"
-            itens.append(("Leitor do Conexão", cor, resumo, "Ver a conversa do leitor do Conexão." if cor == "erro" else ""))
-        except Exception as e:  # noqa: BLE001
-            itens.append(("Leitor do Conexão", "erro", f"sem resposta ({type(e).__name__})", "Ver se o serviço do leitor está ativo no Railway."))
+    itens.append(_status_conexao())
     return itens
+
+
+def _status_conexao() -> tuple[str, str, str, str]:
+    """Linha do /status: ligação do agente com o Conexão (variáveis, leitor, token, login, última leitura)."""
+    nome = "Conexão (leitor)"
+    leitor = os.environ.get("LEITOR_URL", "").rstrip("/")
+    token = os.environ.get("LEITOR_TOKEN", "")
+    linhas, cor, faz = [], "ok", ""
+
+    def pior(c: str) -> None:
+        nonlocal cor
+        ordem = {"ok": 0, "desligado": 1, "atencao": 2, "erro": 3}
+        if ordem.get(c, 0) > ordem.get(cor, 0):
+            cor = c
+
+    if os.environ.get("AGENTE_CONEXAO", "1") == "0":
+        return (nome, "desligado", "consulta desligada (AGENTE_CONEXAO=0)", "")
+    falta = [n for n, v in (("LEITOR_URL", leitor), ("LEITOR_TOKEN", token)) if not v]
+    if falta:
+        return (nome, "erro", "variáveis do agente: falta " + " e ".join(falta),
+                "No serviço do agente, criar " + " e ".join(falta) + " e aplicar (Deploy).")
+    linhas.append("variáveis do agente: ok")
+    if not leitor.startswith("https://"):
+        pior("atencao")
+        linhas.append("LEITOR_URL sem https://")
+        faz = faz or "Começar a LEITOR_URL com https://"
+    try:
+        import httpx
+        r = httpx.get(leitor + "/saude", timeout=6)
+        saude = r.json() if r.status_code == 200 else {}
+        if r.status_code != 200:
+            pior("erro")
+            linhas.append(f"leitor: HTTP {r.status_code}")
+            faz = faz or "Ver se o serviço do leitor está ativo no Railway."
+        else:
+            linhas.append("leitor: responde")
+            login = str(saude.get("login") or "-")
+            linhas.append("login no Conexão: " + html.escape(login[:80]))
+            if login != "ok" and login != "-":
+                pior("erro" if "PARADO" in login.upper() or "falhou" in login else "atencao")
+                faz = faz or "Login do leitor com problema: ver a conversa do leitor do Conexão."
+            if saude.get("rodando_agora"):
+                linhas.append("agora: " + html.escape(str(saude["rodando_agora"])[:60]))
+            dia = next((e for e in saude.get("ultimas") or [] if e.get("tipo") in ("dia", "teste_dia")), None)
+            if dia:
+                linhas.append(f"última leitura de dia: {'ok' if dia.get('ok') else 'falhou'} ({html.escape(str(dia.get('fim'))[:16])} UTC)")
+        t = httpx.get(leitor + "/conferir-token", headers={"authorization": f"Bearer {token}"}, timeout=6)
+        if t.status_code == 200:
+            linhas.append("token: igual nos 2 serviços")
+        elif t.status_code == 401:
+            pior("erro")
+            linhas.append("token: DIFERENTE entre agente e leitor")
+            faz = faz or "Deixar LEITOR_TOKEN igual no agente e no leitor (sweet-balance)."
+        elif t.status_code == 503:
+            pior("erro")
+            linhas.append("token: falta LEITOR_TOKEN no leitor")
+            faz = faz or "Criar LEITOR_TOKEN no serviço do leitor (sweet-balance)."
+        else:
+            pior("atencao")
+            linhas.append(f"token: não conferido (HTTP {t.status_code})")
+    except Exception as e:  # noqa: BLE001
+        pior("erro")
+        linhas.append(f"leitor sem resposta ({type(e).__name__})")
+        faz = faz or "Ver se o serviço do leitor está ativo e se a LEITOR_URL está certa."
+    ultima = dict(getattr(conexao_db, "ULTIMA_LEITURA", {}) or {})
+    if ultima:
+        linhas.append(f"última consulta do agente: {html.escape(ultima.get('dia', ''))} → {html.escape(str(ultima.get('estado'))[:70])}")
+        if str(ultima.get("estado", "")).startswith("erro"):
+            pior("atencao")
+    return (nome, cor, "<br>".join(linhas), faz)
 
 
 @app.get("/status", response_class=HTMLResponse)
