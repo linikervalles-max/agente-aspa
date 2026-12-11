@@ -183,31 +183,58 @@ _PERIODOS = {
 }
 
 
+# Ponto zero do /volume (Dé pediu "zere o contador" em 11/12/2026 18h47 BRT: testes de antes nao contam).
+# O botao "Zerar contador" no /volume grava um novo ponto zero no banco; nada e apagado.
+VOLUME_DESDE_PADRAO = os.environ.get("VOLUME_DESDE", "2026-12-11T21:47:00+00:00")
+
+
+def volume_desde() -> str:
+    try:
+        with _conectar() as con:
+            con.execute("CREATE TABLE IF NOT EXISTS painel_config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL)")
+            row = con.execute("SELECT valor FROM painel_config WHERE chave = 'volume_desde'").fetchone()
+        return row[0] if row else VOLUME_DESDE_PADRAO
+    except Exception:
+        return VOLUME_DESDE_PADRAO
+
+
+def zerar_volume() -> str:
+    _garantir_tabela()
+    with _conectar() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS painel_config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL)")
+        valor = con.execute("SELECT now()::text").fetchone()[0]
+        con.execute("INSERT INTO painel_config (chave, valor) VALUES ('volume_desde', %s) "
+                    "ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor", (valor,))
+    return valor
+
+
 def volume(horas_parada: int = 12) -> dict[str, Any]:
     """Volumetria por periodo: conversas, clientes, mensagens e o que o agente resolveu x passou para a equipe.
     Resolvida pelo agente = sem transferencia e parada ha mais de `horas_parada` horas."""
     if not ligado():
         return {}
     _garantir_tabela()
-    out: dict[str, Any] = {}
+    zero = volume_desde()
+    out: dict[str, Any] = {"desde": zero}
     with _conectar() as con:
-        for nome, desde in _PERIODOS.items():
+        for nome, periodo in _PERIODOS.items():
+            desde = f"GREATEST({periodo}, %(zero)s::timestamptz)"
             c = con.execute(
                 f"SELECT count(*), count(DISTINCT phone), "
                 f"count(*) FILTER (WHERE destino <> ''), "
-                f"count(*) FILTER (WHERE destino = '' AND atualizado < now() - make_interval(hours => %s)), "
-                f"count(*) FILTER (WHERE destino = '' AND atualizado >= now() - make_interval(hours => %s)) "
-                f"FROM conversas WHERE inicio >= {desde}", (horas_parada, horas_parada)).fetchone()
+                f"count(*) FILTER (WHERE destino = '' AND atualizado < now() - make_interval(hours => %(h)s)), "
+                f"count(*) FILTER (WHERE destino = '' AND atualizado >= now() - make_interval(hours => %(h)s)) "
+                f"FROM conversas WHERE inicio >= {desde}", {"h": horas_parada, "zero": zero}).fetchone()
             m = con.execute(
                 f"SELECT count(*) FILTER (WHERE de = 'cliente'), count(*) FILTER (WHERE de <> 'cliente') "
-                f"FROM mensagens WHERE quando >= {desde}").fetchone()
+                f"FROM mensagens WHERE quando >= {desde}", {"zero": zero}).fetchone()
             out[nome] = {"conversas": c[0], "clientes": c[1], "passadas_para_equipe": c[2],
                          "resolvidas_pelo_agente": c[3], "em_andamento": c[4],
                          "mensagens_clientes": m[0], "mensagens_agente": m[1]}
         out["destinos_30_dias"] = dict(con.execute(
-            "SELECT destino, count(*) FROM conversas WHERE inicio >= now() - interval '30 days' AND destino <> '' "
-            "GROUP BY destino ORDER BY 2 DESC").fetchall())
+            "SELECT destino, count(*) FROM conversas WHERE inicio >= GREATEST(now() - interval '30 days', %s::timestamptz) "
+            "AND destino <> '' GROUP BY destino ORDER BY 2 DESC", (zero,)).fetchall())
         out["por_dia"] = [(str(d), n) for d, n in con.execute(
             "SELECT (inicio AT TIME ZONE 'America/Sao_Paulo')::date AS d, count(*) FROM conversas "
-            "WHERE inicio >= now() - interval '30 days' GROUP BY d ORDER BY d").fetchall()]
+            "WHERE inicio >= GREATEST(now() - interval '30 days', %s::timestamptz) GROUP BY d ORDER BY d", (zero,)).fetchall()]
     return out

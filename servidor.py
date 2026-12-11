@@ -464,7 +464,19 @@ def volume_painel(request: Request) -> HTMLResponse:
         v = registro.volume()
     except Exception as e:  # noqa: BLE001
         return _pagina("Volume de conversas", f"<p>Não consegui ler o banco ({html.escape(type(e).__name__)}).</p>")
-    return _pagina("Volume de conversas", _html_volume(v))
+    zero = str(v.get("desde") or "")[:16].replace("T", " ")
+    topo = (f"<p><small>Contando desde {html.escape(zero)} (UTC). Testes de antes disso não entram.</small></p>"
+            "<form method=post action='/volume/zerar' onsubmit=\"return confirm('Zerar o contador agora? Nada é apagado.')\">"
+            "<button>Zerar contador agora</button></form>")
+    return _pagina("Volume de conversas", topo + _html_volume(v))
+
+
+@app.post("/volume/zerar")
+def volume_zerar(request: Request):
+    from fastapi.responses import RedirectResponse
+    _checar_painel(request)
+    registro.zerar_volume()
+    return RedirectResponse("/volume", status_code=303)
 
 
 def _pct(a: int, b: int) -> str:
