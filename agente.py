@@ -129,7 +129,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
         "consulta_cobranca": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["acao", "cpf_cnpj", "numero", "forma"],
+            "required": ["acao", "cpf_cnpj", "numero", "forma", "envios"],
             "description": "Reenvio de boleto, Pix ou nota fiscal JÁ EMITIDOS. acao vazia = não precisa. "
                            "buscar: o cliente mandou o CPF/CNPJ do cadastro (cpf_cnpj = só o que ele escreveu). "
                            "enviar: a lista já foi conferida e o cliente escolheu: forma boleto/pix + numero da cobrança (C1, C2... use 1, 2), "
@@ -139,6 +139,16 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "cpf_cnpj": {"type": "string"},
                 "numero": {"type": "integer", "description": "Número na lista (1, 2, 3...): da cobrança para boleto/pix, da nota para nota; 0 se não for enviar."},
                 "forma": {"type": "string", "enum": ["", "boleto", "pix", "nota"]},
+                "envios": {
+                    "type": "array",
+                    "description": "TODOS os documentos a enviar agora, em fila (ex.: os 2 boletos E a nota). "
+                                   "Com acao enviar, liste aqui cada um; numero/forma acima podem repetir o primeiro.",
+                    "items": {
+                        "type": "object", "additionalProperties": False, "required": ["numero", "forma"],
+                        "properties": {"numero": {"type": "integer"},
+                                       "forma": {"type": "string", "enum": ["boleto", "pix", "nota"]}},
+                    },
+                },
             },
         },
         "consulta_agenda": {
@@ -270,6 +280,7 @@ Reenvio de boleto, Pix ou nota fiscal (JÁ EMITIDOS; o cliente pede "manda o bol
 - Só funciona quando o estado diz "Reenvio de cobrança LIGADO". Desligado: destino "financeiro", como qualquer assunto de cobrança ou nota.
 - 1) Peça o CPF ou CNPJ do cadastro, numa frase curta. 2) Quando o cliente mandar, use consulta_cobranca.acao "buscar" com o que ele escreveu; o sistema confere e mostra o resultado em "Cobranças do cliente". Não diga "vou verificar": a consulta acontece antes de você responder.
 - Nota fiscal: o resultado lista as notas emitidas (N1, N2...). Use acao "enviar", forma "nota" e o numero da nota (a mais recente é N1; se o cliente não disse qual e houver mais de uma, pergunte mostrando data e valor). O sistema manda o link do PDF. "Notas fiscais: indisponível" ou nenhuma nota: diga que já deixou anotado pro financeiro mandar e use destino "financeiro".
+- FILA: se o cliente pediu mais de um documento (ex.: "os dois boletos e a nota", "ambas", "todas"), coloque TODOS em envios na MESMA resposta. Nunca mande só o primeiro e esqueça o resto. Se ainda falta conferir (CPF/CNPJ), guarde o que foi pedido e mande tudo assim que a lista vier.
 - Resultado "ok": se houver uma cobrança só e o cliente já disse boleto ou Pix, use acao "enviar" na mesma resposta. Se não disse, pergunte "Prefere boleto ou Pix?". Se houver mais de uma, mostre vencimento e valor de cada numa frase curta e pergunte qual.
 - acao "enviar" (numero da lista + forma): escreva só UMA mensagem curta de introdução, ex.: "Segue o Pix da de 15/12, R$ 245,00:". NUNCA escreva link, linha digitável ou código Pix: o sistema manda o código logo depois da sua mensagem, numa mensagem sozinha. Cobrança vencida: avise numa frase curta que o valor pode vir com multa e juros.
 - Resultado "nao_confere" ou "falha": não diga se o CPF é ou não cliente. Diga que já deixou anotado pro financeiro mandar aqui e use destino "financeiro".
@@ -970,8 +981,26 @@ class AgenteAspa:
             decisao["destino"] = "humano"
         pedido_cob = decisao.get("consulta_cobranca") or {}
         if pedido_cob.get("acao") == "enviar" and asaas.ligado():
-            codigos = self._codigos_cobranca(ctx, pedido_cob)
-            ctx["_diag_asaas"] = {**(ctx.get("_diag_asaas") or {}), "enviar": pedido_cob.get("forma"),
+            fila = [e for e in (pedido_cob.get("envios") or []) if e.get("forma")]
+            if not fila and pedido_cob.get("forma"):
+                fila = [{"numero": pedido_cob.get("numero"), "forma": pedido_cob.get("forma")}]
+            vistos, codigos, falhou = set(), [], False
+            for e in fila[:4]:  # fila: manda todos os documentos pedidos de uma vez (no maximo 4)
+                chave = (e.get("forma"), int(e.get("numero") or 0))
+                if chave in vistos:
+                    continue
+                vistos.add(chave)
+                parte = self._codigos_cobranca(ctx, e)
+                if parte:
+                    codigos.extend(parte)
+                else:
+                    falhou = True
+            if falhou and codigos:
+                codigos.append("Um dos documentos não consegui puxar agora; o financeiro envia por aqui.")
+                decisao["resumo_para_equipe"] = (decisao.get("resumo_para_equipe") or "") + (
+                    " Um dos documentos pedidos não saiu do Asaas: enviar manualmente.")
+                decisao["destino"] = "financeiro"
+            ctx["_diag_asaas"] = {**(ctx.get("_diag_asaas") or {}), "enviar": [f"{f}{n}" for f, n in vistos],
                                   "enviou_codigo": bool(codigos)}
             if codigos:
                 textos = codigos  # ficha + codigo sozinho numa mensagem so dele (a ficha substitui a frase do modelo)

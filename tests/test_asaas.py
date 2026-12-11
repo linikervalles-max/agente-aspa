@@ -328,3 +328,16 @@ def test_aspa_usa_telefone_do_contact(monkeypatch):
                                            "context": None})
     assert r.status_code == 200 and vistos == ["5531999994033"]
     assert servidor._ULTIMAS[-1]["telefone_veio_de"] == "contact.phone"
+
+
+def test_fila_manda_os_dois_boletos_e_a_nota():
+    falso = AsaasFalso()
+    c2 = dict(falso.resultado["cobrancas"][0], id="pay_2", numero="4522", vencimento="2026-12-31")
+    falso.resultado["cobrancas"].append(c2)
+    d = dec(["Segue:"], acao="enviar", numero=1, forma="boleto")
+    d["consulta_cobranca"]["envios"] = [{"numero": 1, "forma": "boleto"}, {"numero": 2, "forma": "boleto"},
+                                        {"numero": 1, "forma": "nota"}]
+    ag = agente([dec([], acao="buscar", cpf=CPF), d], falso)
+    textos = [m["text"] for m in ag.processar(corpo(f"{CPF} quero os dois boletos e a nota"))["messages"]]
+    assert len(textos) == 5
+    assert "4521" in textos[0] and "4522" in textos[2] and "nota fiscal" in textos[4]
