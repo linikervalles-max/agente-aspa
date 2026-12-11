@@ -235,6 +235,21 @@ class _Pagina(BaseHTTPRequestHandler):
             self._enviar(200, f"IP de saida do leitor: {ip}".encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/evolucao":
             self._enviar(200, _pagina_evolucao().encode(), "text/html; charset=utf-8")
+        elif self.path.split("?")[0] == "/tentar-dia" and ok and _ROTINA:
+            # teste leve: atendimentos de UM dia (padrao amanha), com primeiros nomes (pagina com senha)
+            from datetime import datetime as _dt, timedelta as _td
+            from urllib.parse import parse_qs, urlsplit
+            from zoneinfo import ZoneInfo
+            dia = (parse_qs(urlsplit(self.path).query).get("data") or [""])[0] or \
+                (_dt.now(ZoneInfo("America/Sao_Paulo")).date() + _td(days=1)).isoformat()
+            r = _ROTINA.pedir_dia(dia)
+            if r.get("erro"):
+                texto = f"Dia {dia}: nao consegui ler.\n{r['erro']}"
+            else:
+                texto = f"Dia {dia}: {r['atendimentos']} atendimentos, {r['profissionais']} profissionais\n\n" + "\n".join(
+                    f"- {a['turno']} {a['hora'] or ''} | {a['servico'] or '?'} | cliente {a['cliente']} | "
+                    f"{', '.join(a['profissionais']) or 'sem profissional'}" for a in r.get("lista") or [])
+            self._enviar(200, texto.encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/tentar-login" and ok and _ROTINA:
             self._enviar(200, _ROTINA.liberar_login().encode(), "text/plain; charset=utf-8")
         elif not ok:

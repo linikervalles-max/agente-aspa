@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "leitor"))
+os.environ.setdefault("CONEXAO_INTERVALO_S", "0")
 
 import sincronizar as s  # noqa: E402
 from rotina import Rotina  # noqa: E402
@@ -194,6 +195,7 @@ BR = ZoneInfo("America/Sao_Paulo")
 
 
 def test_rotina_horarios_e_relogin(monkeypatch):
+    monkeypatch.setenv("CONEXAO_ROTINAS", "1")
     monkeypatch.setattr(s.time, "sleep", lambda *_: None)
     api = ApiFalsa()
     aberturas = []
@@ -323,7 +325,8 @@ def test_gravacao_no_postgres(pg_url):
     assert banco.ultima_ok("agenda") is not None and banco.ultima_ok("cadastro") is None
 
 
-def test_para_depois_de_3_falhas_de_login():
+def test_para_depois_de_3_falhas_de_login(monkeypatch):
+    monkeypatch.setenv("CONEXAO_ROTINAS", "1")
     class LoginFalhou(RuntimeError):
         pass
 
@@ -343,7 +346,8 @@ def test_para_depois_de_3_falhas_de_login():
     assert "PARADO" in r.estado["login"]
 
 
-def test_falha_de_login_segura_cadastro_e_agenda():
+def test_falha_de_login_segura_cadastro_e_agenda(monkeypatch):
+    monkeypatch.setenv("CONEXAO_ROTINAS", "1")
     class LoginFalhou(RuntimeError):
         pass
 
@@ -384,6 +388,7 @@ def test_agenda_so_das_7_as_20(monkeypatch):
 
 
 def test_tentar_login_libera_uma_tentativa(monkeypatch):
+    monkeypatch.setenv("CONEXAO_ROTINAS", "1")
     class LoginFalhou(RuntimeError):
         pass
 
@@ -402,3 +407,31 @@ def test_tentar_login_libera_uma_tentativa(monkeypatch):
     r.passo()
     r.passo()
     assert len(tentativas) == 1 and r.falhas_login == 3  # 401 de novo: parado outra vez
+
+
+def test_teste_de_um_dia_pela_fila(pg_url):
+    import threading
+    api = ApiFalsa()
+    r = Rotina(s.Banco(pg_url), lambda: (api, lambda: None))
+    r.banco.criar()
+    r.falhas_login = 3  # parado: o teste manual ainda funciona
+    resp = {}
+    t = threading.Thread(target=lambda: resp.update(r.pedir_dia("2026-12-11", limite=10)))
+    t.start()
+    for _ in range(100):
+        r.atender_fila()
+        if not t.is_alive():
+            break
+        time.sleep(0.05)
+    t.join()
+    assert resp["atendimentos"] == 2 and resp["lista"][0]["profissionais"] == ["Ana"]
+    assert r.falhas_login == 0
+    assert all(p.get("filter[start_date]") == "2026-12-11" == p.get("filter[end_date]") for _, p in api.chamadas)
+
+
+def test_sem_rotinas_automaticas_por_padrao(monkeypatch):
+    monkeypatch.delenv("CONEXAO_ROTINAS", raising=False)
+    aberturas = []
+    r = Rotina(BancoFalso(), lambda: aberturas.append(1) or (ApiFalsa(), lambda: None))
+    r.passo()
+    assert aberturas == []

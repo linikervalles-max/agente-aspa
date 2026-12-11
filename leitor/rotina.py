@@ -51,6 +51,7 @@ class Rotina:
         self._negativos: dict[str, float] = {}
         self._consultas: list[float] = []
         self.falhas_login = 0
+        self._ultimo_pedido = 0.0
         self.ultima_falha: datetime | None = None
 
     # ------------------------------------------------------------------ sessao
@@ -68,6 +69,16 @@ class Rotina:
         self._get = self._fechar = None
 
     def get(self, caminho: str, params: dict) -> tuple[int, Any]:
+        # ritmo leve: no maximo 1 pedido a cada CONEXAO_INTERVALO_S (1,5 s), para nao disparar a protecao
+        # do Conexao contra volume (o bloqueio de 10-11/12 veio durante a carga)
+        try:
+            intervalo = float(os.environ.get("CONEXAO_INTERVALO_S", "1.5"))
+        except ValueError:
+            intervalo = 1.5
+        espera = self._ultimo_pedido + intervalo - time.monotonic()
+        if espera > 0:
+            time.sleep(espera)
+        self._ultimo_pedido = time.monotonic()
         for tentativa in (1, 2):
             if not self._get:
                 self._entrar()
@@ -113,6 +124,8 @@ class Rotina:
         return agora - t >= timedelta(minutes=minutos)
 
     def passo(self) -> None:
+        if os.environ.get("CONEXAO_ROTINAS", "0") != "1":
+            return  # modo pontual (De 11/12): sem cargas automaticas; so testes e consultas pedidas
         if self.falhas_login >= 3:
             return  # para de tentar: senha errada repetida pode bloquear o usuario no Conexao
         agora = self.agora()
@@ -144,11 +157,15 @@ class Rotina:
             else:
                 profs = s.coletar_profissionais(self.get, hoje, entre=self.atender_fila)
                 self.banco.gravar_profissionais(profs)
-                clis = s.coletar_clientes(self.get, entre=self.atender_fila)
-                if not clis or not profs:  # lista vazia e erro de leitura, nao "zero clientes": tenta de novo em 30 min
+                # clientes: por padrao so sob demanda (pelo telefone, quando o agente pede), para pesar
+                # pouco no Conexao (pedido do De 11/12). CONEXAO_CARGA_CLIENTES=1 volta a carga completa.
+                carga_clientes = os.environ.get("CONEXAO_CARGA_CLIENTES", "0") == "1"
+                clis = s.coletar_clientes(self.get, entre=self.atender_fila) if carga_clientes else []
+                if (carga_clientes and not clis) or not profs:  # lista vazia e erro de leitura, nao "zero clientes": tenta de novo em 30 min
                     raise s.FalhaLeitura(f"lista vazia (profissionais {len(profs)}, clientes {len(clis)}); formatos: "
                                          + json.dumps(s.FORMATOS, ensure_ascii=False)[:250])
-                self.banco.gravar_clientes(clis, completo=True)
+                if carga_clientes:
+                    self.banco.gravar_clientes(clis, completo=True)
                 cont = {"profissionais": len(profs), "clientes": len(clis)}
             if not all(cont.values()):  # algo veio vazio: guarda a "cara" das respostas (sem valores)
                 cont["formatos"] = {k: v for k, v in s.FORMATOS.items()}
@@ -185,6 +202,50 @@ class Rotina:
         self.estado["login"] = "1 tentativa liberada pela pagina /tentar-login"
         return "ok: 1 tentativa de login nos proximos segundos; veja o /resumo em 5 minutos"
 
+    def pedir_dia(self, dia: str, limite: float = 180.0) -> dict:
+        """Teste leve pedido pela pessoa: entra (se preciso) e le so os atendimentos de um dia."""
+        if self.estado.get("rodando"):
+            return {"erro": "ja tem leitura rodando; espere terminar"}
+        pronto, resultado = threading.Event(), {}
+        self.fila.put((("dia", dia), pronto, resultado))
+        if not pronto.wait(limite):
+            resultado["cancelado"] = True
+            return {"erro": f"passou de {int(limite)} s"}
+        return resultado
+
+    def _ler_dia(self, dia: str, resultado: dict) -> None:
+        inicio = self.agora()
+        self.estado["rodando"] = f"teste: atendimentos de {dia}"
+        try:
+            d = datetime.fromisoformat(dia).date()
+            linhas, turnos = s.coletar_agenda(self.get, d, 0, max_paginas=3)  # leve: no maximo 3 paginas por aba
+            linhas = [l for l in linhas if l["data"] == d.isoformat()]
+            self.banco.gravar_dia(linhas, turnos, d)
+            profs = sorted({p.get("nome") or "?" for l in linhas for p in l["profissionais"]})
+            cont = {"dia": dia, "atendimentos": len(linhas), "profissionais": len(profs)}
+            self.banco.registrar("teste_dia", inicio, True, contagens=cont)
+            self.falhas_login = 0
+            self.estado["login"] = "ok"
+            resultado.update({**cont, "lista": [
+                {"turno": "/".join(l["turnos"]) or "-", "hora": l["hora"], "servico": l["servico"],
+                 "cliente": (l["cliente_nome"] or "?").split()[0],
+                 "profissionais": [(p.get("nome") or "?").split()[0] for p in l["profissionais"]]}
+                for l in linhas]})
+        except Exception as e:
+            erro = f"{type(e).__name__}: {str(e)[:400]}"
+            resultado["erro"] = erro
+            try:
+                self.banco.registrar("teste_dia", inicio, False, erro)
+            except Exception:
+                pass
+            if type(e).__name__ == "LoginFalhou":
+                self.falhas_login, self.ultima_falha = 3, self.agora()
+                self.estado["login"] = "teste de 1 dia: login falhou; PARADO"
+            self._sair()
+        finally:
+            self.estado["rodando"] = None
+            s.PROGRESSO.clear()
+
     def pedir_cliente(self, telefone: str, limite: float = 10.0) -> dict:
         """Chamado pela thread da pagina. Espera ate `limite` segundos."""
         final = s.final_tel(telefone)
@@ -212,6 +273,10 @@ class Rotina:
             except queue.Empty:
                 return
             if resultado.get("cancelado"):
+                continue
+            if isinstance(telefone, tuple) and telefone[0] == "dia":
+                self._ler_dia(telefone[1], resultado)
+                pronto.set()
                 continue
             try:
                 achados = s.buscar_cliente_por_telefone(self.get, telefone)

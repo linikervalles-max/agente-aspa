@@ -315,7 +315,8 @@ def enderecos_de(corpo: Any) -> list[dict]:
 
 
 # ------------------------------------------------------------------ coleta (so GET)
-def coletar_agenda(get: Get, hoje: date, dias: int = 30, entre: Callable[[], None] | None = None) -> tuple[list[dict], dict]:
+def coletar_agenda(get: Get, hoje: date, dias: int = 30, entre: Callable[[], None] | None = None,
+                   max_paginas: int = 400) -> tuple[list[dict], dict]:
     linhas: dict[int, dict] = {}
     turnos: dict = {}
     fim = hoje + timedelta(days=dias)
@@ -323,7 +324,7 @@ def coletar_agenda(get: Get, hoje: date, dias: int = 30, entre: Callable[[], Non
         progresso(f"agenda: aba {ABAS[status]}", len(linhas))
         params = {"filter[start_date]": hoje.isoformat(), "filter[end_date]": fim.isoformat(),
                   "filter[status]": str(status), "sort": "attendance_date"}
-        for os_ in paginas(get, f"{API}/order_services", params, entre=entre):
+        for os_ in paginas(get, f"{API}/order_services", params, entre=entre, maximo=max_paginas):
             l = linha_agenda(os_, status)
             if not l:
                 continue
@@ -465,10 +466,15 @@ class Banco:
         with self._con() as con, con.transaction():
             con.execute("DELETE FROM conexao_agenda WHERE data IS NULL OR data >= %s", (hoje,))
             con.execute("DELETE FROM conexao_agenda WHERE data < %s", (hoje - timedelta(days=2),))
+            validas = [l for l in linhas if l["data"] and hoje.isoformat() <= l["data"] <= fim.isoformat()]
+            self._inserir_agenda(validas, turnos, con)
+
+    def _inserir_agenda(self, linhas: list[dict], turnos: dict, con=None) -> None:
+        if con is None:
+            with self._con() as c, c.transaction():
+                return self._inserir_agenda(linhas, turnos, c)
+        if True:
             for l in linhas:
-                # so o que ocupa agenda de hoje em diante (Pendentes traz tambem pagamentos antigos)
-                if not l["data"] or l["data"] > fim.isoformat() or l["data"] < hoje.isoformat():
-                    continue
                 con.execute(
                     """INSERT INTO conexao_agenda (os_id, codigo, data, hora, inicio, turnos, status, aba,
                        status_pagamento, cliente_id, cliente_nome, cliente_telefones, cliente_finais, servico,
@@ -490,6 +496,12 @@ class Banco:
             for tid, nome in turnos.items():
                 con.execute("INSERT INTO conexao_turnos (id, nome) VALUES (%s, %s) "
                             "ON CONFLICT (id) DO UPDATE SET nome = EXCLUDED.nome", (str(tid), nome))
+
+    def gravar_dia(self, linhas: list[dict], turnos: dict, dia: date) -> None:
+        """Substitui so os atendimentos de um dia (teste/consulta pontual)."""
+        with self._con() as con, con.transaction():
+            con.execute("DELETE FROM conexao_agenda WHERE data = %s", (dia,))
+        self._inserir_agenda(linhas, turnos)
 
     def gravar_profissionais(self, linhas: list[dict]) -> None:
         with self._con() as con, con.transaction():
@@ -542,7 +554,7 @@ class Banco:
     def ultima_ok(self, tipo: str) -> datetime | None:
         with self._con() as con:
             r = con.execute("SELECT max(fim) FROM conexao_execucoes WHERE tipo = %s AND ok AND (tipo <> 'cadastro' "
-                            "OR COALESCE((contagens->>'clientes')::int, 0) > 0)", (tipo,)).fetchone()
+                            "OR COALESCE((contagens->>'profissionais')::int, 0) > 0)", (tipo,)).fetchone()
         return r[0] if r else None
 
     def falhas_login_recentes(self, horas: int = 24) -> tuple[int, datetime | None, bool]:
