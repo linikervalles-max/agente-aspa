@@ -406,6 +406,46 @@ def buscar_cliente_por_telefone(get: Get, telefone: str) -> list[dict]:
     return []
 
 
+_DIAS_SEMANA_PT = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+
+
+def historico_do_cliente(get: Get, cliente_id: int, hoje: date, dias: int = 365) -> dict | None:
+    """Atendimentos passados de UM cliente (1 consulta, ate 50 itens) resumidos em preferencias.
+    None = o Conexao nao filtrou pelo cliente (nao arrisca usar dado de outro cliente)."""
+    corpo = _chamar(get, f"{API}/order_services", {
+        "filter[client_id]": str(int(cliente_id)), "filter[start_date]": (hoje - timedelta(days=dias)).isoformat(),
+        "filter[end_date]": (hoje - timedelta(days=1)).isoformat(), "page[size]": "50", "page[number]": "1"})
+    itens = dados(corpo)
+    if any(int((o.get("client") or {}).get("id") or o.get("client_id") or 0) != int(cliente_id) for o in itens):
+        return None
+    linhas = [l for l in (linha_agenda(o, 0) for o in itens) if l and l.get("data")]
+    linhas.sort(key=lambda l: l["data"])
+    if not linhas:
+        return {"atendimentos": 0}
+
+    def mais_comum(valores: list) -> str | None:
+        valores = [v for v in valores if v not in (None, "")]
+        if not valores:
+            return None
+        cont: dict = {}
+        for v in valores:
+            cont[v] = cont.get(v, 0) + 1
+        return max(cont, key=lambda k: (cont[k], -valores.index(k)))
+
+    profs = [((p.get("nome") or "").split() or [""])[0].capitalize() for l in linhas for p in l["profissionais"]]
+    return {
+        "atendimentos": len(linhas),
+        "ultimo": linhas[-1]["data"],
+        "turno": mais_comum(["/".join(l["turnos"]) for l in linhas]),
+        "dia_semana": mais_comum([_DIAS_SEMANA_PT[date.fromisoformat(l["data"]).weekday()] for l in linhas]),
+        "duracao_h": mais_comum([str(l.get("duracao_h")) if l.get("duracao_h") else None for l in linhas]),
+        "servico": mais_comum([l.get("servico") for l in linhas]),
+        "profissional": mais_comum(profs),
+        "ultima_profissional": next((n for n in reversed([((p.get("nome") or "").split() or [""])[0].capitalize()
+                                                          for p in linhas[-1]["profissionais"]]) if n), None),
+    }
+
+
 # ------------------------------------------------------------------ banco
 CRIAR = """
 CREATE TABLE IF NOT EXISTS conexao_agenda (
@@ -430,6 +470,8 @@ CREATE TABLE IF NOT EXISTS conexao_clientes (
     atualizado TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS conexao_clientes_finais ON conexao_clientes USING GIN (finais);
+ALTER TABLE conexao_clientes ADD COLUMN IF NOT EXISTS historico JSONB;
+ALTER TABLE conexao_clientes ADD COLUMN IF NOT EXISTS historico_em TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS conexao_turnos (id TEXT PRIMARY KEY, nome TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS conexao_execucoes (
     id BIGSERIAL PRIMARY KEY, tipo TEXT NOT NULL, inicio TIMESTAMPTZ NOT NULL, fim TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -569,6 +611,11 @@ class Banco:
                      json.dumps(c["locais"], ensure_ascii=False)))
             if completo and ids:
                 con.execute("DELETE FROM conexao_clientes WHERE NOT (id = ANY(%s))", (ids,))
+
+    def gravar_historico(self, cliente_id: int, resumo: dict) -> None:
+        with self._con() as con:
+            con.execute("UPDATE conexao_clientes SET historico = %s::jsonb, historico_em = now() WHERE id = %s",
+                        (json.dumps(resumo, ensure_ascii=False), int(cliente_id)))
 
     def registrar(self, tipo: str, inicio: datetime, ok: bool, erro: str = "", contagens: dict | None = None) -> None:
         with self._con() as con:

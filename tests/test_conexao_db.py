@@ -219,7 +219,9 @@ def test_ponta_a_ponta_no_postgres(banco):
                             "telefones": ["31999990000"], "aceita_fumante": False, "animais": None, "status": "Ativo",
                             "locais": [{"id": 70, "endereco": "Rua A", "bairro": "Sion"}]}], completo=True)
     banco.registrar("agenda", datetime.now(timezone.utc), True)
+    banco.gravar_historico(9, {"atendimentos": 2, "turno": "Tarde", "profissional": "Ana"})
     d = cx.dados_do_telefone("5531999990000")
+    assert d["clientes"][0]["historico"]["turno"] == "Tarde" and cx.precisa_historico(d) is False
     assert d["clientes"][0]["nome"] == "Empresa X" and d["agendamentos"][0]["servico"] == "Diária 4h"
     assert d["agenda_fresca"] is True and "Rua ***, Sion" in cx.descrever(d)
     # Ana ocupada de manha nesse dia, livre a tarde
@@ -312,3 +314,16 @@ def test_sugere_profissional_livre_pelo_primeiro_nome():
     assert "Francisca" not in nomes and nomes[0] == "Ana" and "Rita" in nomes  # perfil ok antes de "a conferir"
     t = cx.descrever_vagas("2026-12-17", ["manha"], {"resultado": "ha_vaga", "sugestoes": ["Ana", "Rita"]})
     assert "Ana, Rita" in t and "primeiro nome" in t and "Souza" not in t
+
+
+def test_historico_no_cadastro():
+    h = {"atendimentos": 5, "ultimo": "2026-12-01", "turno": "Tarde", "dia_semana": "terça", "duracao_h": "6",
+         "servico": "Limpeza residencial", "profissional": "Ana"}
+    dados = {"clientes": [{"nome": "Cliente X", "tipo": "PF", "locais": [], "historico": h,
+                           "historico_em": datetime.now(timezone.utc)}], "agendamentos": [], "agenda_fresca": True}
+    t = cx.descrever(dados)
+    assert "5 no último ano" in t and "diária de 6h" in t and "turno Tarde" in t and "às terças" in t and "Ana" in t
+    assert cx.precisa_historico(dados) is False
+    dados["clientes"][0]["historico_em"] = datetime.now(timezone.utc) - timedelta(days=9)
+    assert cx.precisa_historico(dados) is True
+    assert cx.precisa_historico({"clientes": []}) is True

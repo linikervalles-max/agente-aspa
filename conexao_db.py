@@ -105,8 +105,9 @@ def dados_do_telefone(phone: str, cache_s: int = 300) -> dict | None:
                 return None
             clientes = [
                 {"id": r[0], "nome": r[1], "tipo": r[2], "razao_social": r[3], "aceita_fumante": r[4],
-                 "animais": r[5], "locais": r[6] or []}
-                for r in con.execute("SELECT id, nome, tipo, razao_social, aceita_fumante, animais, locais "
+                 "animais": r[5], "locais": r[6] or [], "historico": r[7], "historico_em": r[8]}
+                for r in con.execute("SELECT id, nome, tipo, razao_social, aceita_fumante, animais, locais, "
+                                     + ("historico, historico_em " if _tem_historico(con) else "NULL, NULL ") +
                                      "FROM conexao_clientes WHERE %s = ANY(finais) ORDER BY atualizado DESC LIMIT 3",
                                      (final,)).fetchall()]
             hoje = datetime.now(BRT).date()
@@ -124,8 +125,53 @@ def dados_do_telefone(phone: str, cache_s: int = 300) -> dict | None:
         return None
     saida = {"clientes": clientes, "agendamentos": agendamentos,
              "agenda_em": ultima, "agenda_fresca": bool(agendamentos) and agenda_fresca(ultima)}
-    _cache[final] = (agora, saida)
+    if clientes:  # cliente nao achado: le de novo na proxima mensagem (o leitor pode ter acabado de gravar)
+        _cache[final] = (agora, saida)
     return saida
+
+
+def _tem_historico(con) -> bool:
+    return bool(con.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'conexao_clientes' "
+                            "AND column_name = 'historico'").fetchone())
+
+
+def precisa_historico(dados: dict | None, dias: int = 7) -> bool:
+    """Cliente sem historico lido (ou lido ha mais de `dias`): vale 1 consulta ao leitor nesta conversa."""
+    if os.environ.get("AGENTE_HISTORICO", "1") == "0":
+        return False
+    clientes = (dados or {}).get("clientes") or []
+    if not clientes:
+        return True
+    em = clientes[0].get("historico_em")
+    return not em or datetime.now(timezone.utc) - em > timedelta(days=dias)
+
+
+def esquecer_cache(phone: str) -> None:
+    _cache.pop(final_tel(phone), None)
+
+
+def _descrever_historico(h: dict | None) -> str:
+    if not h or not h.get("atendimentos"):
+        return ""
+    partes = []
+    if h.get("servico"):
+        partes.append(f"serviço {h['servico']}")
+    if h.get("duracao_h"):
+        partes.append(f"diária de {h['duracao_h']}h")
+    if h.get("turno"):
+        partes.append(f"turno {h['turno']}")
+    if h.get("dia_semana"):
+        partes.append(f"mais às {h['dia_semana']}s" if not h["dia_semana"].endswith("o") else f"mais aos {h['dia_semana']}s")
+    if h.get("profissional"):
+        partes.append(f"profissional mais frequente: {h['profissional']}")
+    try:
+        ult = _data_br(h["ultimo"]) if h.get("ultimo") else ""
+    except ValueError:
+        ult = ""
+    return (f" Histórico de atendimentos do cadastro: {h['atendimentos']} no último ano" + (f" (último {ult})" if ult else "")
+            + ("; costuma: " + ", ".join(partes) if partes else "") + ". Use para SUGERIR (ex.: \"Quer como das outras "
+            "vezes, diária de 6h à tarde?\"), sem listar o histórico. Da profissional, só o primeiro nome, e só para "
+            "sugerir (consulte a agenda dela antes de dizer que está livre).")
 
 
 def esquecer(phone: str) -> None:
@@ -179,7 +225,8 @@ def descrever(dados: dict) -> str:
                 nome += f" ({c['razao_social']})"
             itens.append(f"{nome}, tipo {c.get('tipo') or '?'}; locais: " +
                          ("; ".join(f"L{i}) {_local_curto(l)}" for i, l in enumerate(locais, 1)) or "nenhum"))
-        partes.append("Cadastro deste telefone no nosso sistema: " + " | ".join(itens) + ".")
+        partes.append("Cadastro deste telefone no nosso sistema: " + " | ".join(itens) + "."
+                      + _descrever_historico(clientes[0].get("historico")))
     else:
         partes.append("Este telefone não está no nosso cadastro (cliente novo): colete os dados normalmente.")
     ags = dados.get("agendamentos") or []

@@ -289,12 +289,19 @@ class Rotina:
                 self._ler_dia(telefone[1], resultado)
                 pronto.set()
                 continue
-            if resultado.get("cancelado"):
-                continue
+            # mesmo se o agente desistiu de esperar: busca e grava, a proxima mensagem ja acha
             try:
                 achados = s.buscar_cliente_por_telefone(self.get, telefone)
                 if achados:
                     self.banco.gravar_clientes(achados, completo=False)
+                    if os.environ.get("CONEXAO_HISTORICO", "1") != "0":
+                        try:  # preferencias do cliente (1 consulta): turno, dia, carga, servico, profissional
+                            h = s.historico_do_cliente(self.get, achados[0]["id"], self.agora().date())
+                            if h is not None:
+                                self.banco.gravar_historico(achados[0]["id"], h)
+                            resultado["historico"] = None if h is None else h.get("atendimentos")
+                        except Exception as e:  # noqa: BLE001
+                            resultado["historico"] = type(e).__name__
                 else:
                     self._negativos[s.final_tel(telefone)] = time.monotonic() + 600
                 resultado.update({"encontrado": bool(achados), "clientes": len(achados)})

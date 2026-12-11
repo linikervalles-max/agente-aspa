@@ -805,9 +805,13 @@ class AgenteAspa:
             dados = self.conexao.dados_do_telefone(phone)
             if dados is None:
                 return None, ""
-            if not dados.get("clientes") and not ctx.get("conexao_leitor"):
-                ctx["conexao_leitor"] = True  # cliente novo do dia: uma consulta pontual por conversa
+            precisa = (not dados.get("clientes")) or getattr(self.conexao, "precisa_historico", lambda d: False)(dados)
+            if precisa and not ctx.get("conexao_leitor"):
+                # cliente novo (ou sem historico recente): uma consulta pontual por conversa; se demorar, o leitor
+                # termina sozinho e a proxima mensagem ja acha o cadastro e o historico
+                ctx["conexao_leitor"] = True
                 if self.conexao.consultar_leitor(phone):
+                    getattr(self.conexao, "esquecer_cache", lambda p: None)(phone)
                     dados = self.conexao.dados_do_telefone(phone) or dados
             ctx["_diag_conexao"] = {"cadastro": len(dados.get("clientes") or []),
                                     "agendamentos": len(dados.get("agendamentos") or []),

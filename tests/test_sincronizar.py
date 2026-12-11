@@ -247,7 +247,7 @@ def test_consulta_pontual_pela_fila(monkeypatch):
             break
         time.sleep(0.05)
     t.join()
-    assert resposta == {"encontrado": True, "clientes": 1}
+    assert resposta["encontrado"] is True and resposta["clientes"] == 1 and "historico" in resposta
     assert banco.clis[1] is False and banco.clis[0][0]["id"] == 102
 
 
@@ -437,3 +437,18 @@ def test_sem_rotinas_automaticas_por_padrao(monkeypatch):
     r = Rotina(BancoFalso(), lambda: aberturas.append(1) or (ApiFalsa(), lambda: None))
     r.passo()
     assert aberturas == []
+
+
+def test_historico_do_cliente_resume_e_confere_filtro():
+    from datetime import date as _d
+    os_ = lambda i, data, cli, turno, prof: {"id": i, "date_attendance": data, "client": {"id": cli}, "hour": 6,
+                                             "shifts": [{"id": 2, "name": turno}], "service": {"name": "Faxina"},
+                                             "providers": [{"provider_id": 1, "provider": {"name": prof}}]}
+    itens = [os_(1, "2026-11-03", 9, "Tarde", "Ana Souza"), os_(2, "2026-11-10", 9, "Tarde", "Ana Souza"),
+             os_(3, "2026-11-20", 9, "Manhã", "Rita Lima")]
+    get = lambda url, params=None: (200, {"order_services": itens})
+    h = s.historico_do_cliente(get, 9, _d(2026, 12, 11))
+    assert h["atendimentos"] == 3 and h["turno"] == "Tarde" and h["dia_semana"] == "terça" and h["profissional"] == "Ana"
+    assert h["ultimo"] == "2026-11-20" and h["ultima_profissional"] == "Rita" and h["duracao_h"] == "6"
+    itens.append(os_(4, "2026-11-21", 7, "Tarde", "X"))  # filtro ignorado pelo Conexao: nao usa
+    assert s.historico_do_cliente(get, 9, _d(2026, 12, 11)) is None
