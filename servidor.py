@@ -625,7 +625,17 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
         itens.append(("Asaas (boleto/Pix/NF)", "erro", f"a chave não é do ambiente {html.escape(a.get('ambiente', ''))}",
                       "Chave de produção começa com $aact_prod_ e pede ASAAS_AMBIENTE = producao."))
     elif a.get("erro_ao_acessar"):
-        itens.append(("Asaas (boleto/Pix/NF)", "erro", "a chave foi recusada pelo Asaas", "Gerar nova chave com leitura de Cobranças, Clientes e Notas fiscais."))
+        cod = a.get("http_status")
+        motivo = html.escape(a.get("motivo_asaas") or a.get("erro_ao_acessar") or "")[:300]
+        if cod == 401:
+            fazer = ("Chave inválida para este ambiente: copiar de novo a chave inteira (com o $ do começo), "
+                     "conferir se é da conta de produção e se não foi desativada/expirada; depois Deploy.")
+        elif cod == 403:
+            fazer = ("Chave aceita mas sem acesso: no Asaas, ver se a chave tem leitura de Clientes, Cobranças e Notas fiscais, "
+                     "se há lista de IPs autorizados (liberar ou tirar a lista) e se a conta está aprovada para usar a API.")
+        else:
+            fazer = "Asaas não respondeu como esperado; tentar de novo em alguns minutos. Se persistir, mandar este texto."
+        itens.append(("Asaas (boleto/Pix/NF)", "erro", f"a chave foi recusada pelo Asaas (HTTP {cod or '-'})<br><small>{motivo}</small>", fazer))
     else:
         cor = "atencao" if a.get("ambiente") != "producao" else "ok"
         itens.append(("Asaas (boleto/Pix/NF)", cor, f"funcionando no ambiente <b>{html.escape(a.get('ambiente', ''))}</b>",

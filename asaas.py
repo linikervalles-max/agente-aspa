@@ -203,6 +203,14 @@ def diagnostico(documento: str = "") -> dict[str, Any]:
         info["clientes_na_conta"] = _get("/customers", {"limit": 1}).get("totalCount")
     except Exception as e:  # noqa: BLE001
         info["erro_ao_acessar"] = str(e)[:200]
+        resp = getattr(e, "response", None)
+        if resp is not None:
+            info["http_status"] = resp.status_code
+            try:
+                erros = (resp.json() or {}).get("errors") or []
+                info["motivo_asaas"] = "; ".join(f"{x.get('code', '')}: {x.get('description', '')}" for x in erros)[:300]
+            except Exception:  # noqa: BLE001
+                info["motivo_asaas"] = (resp.text or "")[:300]
         return info
     doc = so_digitos(documento)
     if doc:
