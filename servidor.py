@@ -32,6 +32,7 @@ from fastapi.responses import HTMLResponse
 
 import asaas
 import conexao_db
+import fichas
 import reativacao_painel
 import registro
 import transcricao
@@ -318,6 +319,8 @@ async def aspa_historico(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="token invalido")
     phone = _telefone_do_corpo(corpo)[0] if isinstance(corpo, dict) else ""
     gravado = registro.gravar_historico(phone, corpo)
+    if gravado and phone:
+        fichas.atualizar_telefone(phone)  # 2o plano: refaz a ficha deste numero com a conversa nova
     _ULTIMO_HISTORICO.clear()
     _ULTIMO_HISTORICO.update({"recebido_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "payload": corpo})
     _HISTORICOS.append({"quando_utc": _ULTIMO_HISTORICO["recebido_utc"], "status": 200,
@@ -448,6 +451,75 @@ table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid #ddd;
 .c{{background:#f1f1f1;border-radius:8px;padding:8px 10px;margin:6px 0;max-width:75%}}
 .a{{background:#e5f4e4;border-radius:8px;padding:8px 10px;margin:6px 0 6px auto;max-width:75%}}
 small{{color:#777}} a{{color:#1a6b35}}</style><h2>{html.escape(titulo)}</h2>{corpo}</html>""")
+
+
+@app.get("/fichas", response_class=HTMLResponse)
+def fichas_painel(request: Request, tel: str = "", ok: str = "") -> HTMLResponse:
+    """Fichas dos clientes tiradas das conversas antigas: importar o backup, gerar do banco, ver e apagar (LGPD)."""
+    _checar_painel(request)
+    if not fichas.ligado():
+        return _pagina("Fichas dos clientes", "<p>Desligado (falta DATABASE_URL ou AGENTE_FICHAS=0).</p>")
+    c = fichas.contagem()
+    p = fichas.PROGRESSO
+    andamento = ""
+    if p.get("total") is not None:
+        andamento = (f"<p><b>{'Processando' if p.get('rodando') else 'Última rodada'}</b> (início {html.escape(str(p.get('inicio', '')))}): "
+                     f"{p.get('feitas', 0)} de {p.get('total', 0)} telefones · {p.get('fichas', 0)} fichas · "
+                     f"{p.get('puladas', 0)} sem dado de cliente · {p.get('erros', 0)} erros. Recarregue para atualizar.</p>")
+    aviso = f"<p style='background:#e5f4e4;padding:8px'>{html.escape(ok)}</p>" if ok else ""
+    ver = ""
+    if tel:
+        f = fichas.ficha_do_telefone(tel)
+        ver = ("<pre style='white-space:pre-wrap;background:#f6f6f6;padding:8px'>"
+               + html.escape(json.dumps(f, ensure_ascii=False, indent=1) if f else "Nenhuma ficha para este número.") + "</pre>"
+               + (f"<form method=post action='/fichas/apagar'><input type=hidden name=tel value='{html.escape(tel)}'>"
+                  "<button>Apagar a ficha deste número (pedido do cliente)</button></form>" if f else ""))
+    corpo = f"""{aviso}<p>{c.get('fichas', 0)} fichas · última atualização {html.escape(str(c.get('ultima_atualizacao') or '-'))} (UTC)</p>{andamento}
+<h3>1. Importar o backup do Aspa (uma vez)</h3>
+<p><small>Escolha o .zip de texto do backup. Só o WhatsApp de clientes é lido; as conversas não ficam guardadas, só a ficha.</small></p>
+<input type=file id=zip accept='.zip'> <button onclick="enviar()">Importar</button> <span id=st></span>
+<script>async function enviar(){{const f=document.getElementById('zip').files[0];if(!f)return;
+document.getElementById('st').textContent='enviando...';
+const r=await fetch('/fichas/importar',{{method:'POST',body:f,headers:{{'Content-Type':'application/zip'}}}});
+document.getElementById('st').textContent=r.ok?'recebido, processando':'falhou ('+r.status+')';setTimeout(()=>location.reload(),1500);}}</script>
+<h3>2. Gerar a partir dos históricos do banco</h3>
+<form method=post action='/fichas/gerar'><button>Gerar fichas dos históricos já recebidos</button></form>
+<h3>3. Consultar ou apagar</h3>
+<form><input name=tel placeholder='telefone com DDD' value='{html.escape(tel)}'> <button>Ver ficha</button></form>{ver}"""
+    return _pagina("Fichas dos clientes", corpo)
+
+
+@app.post("/fichas/importar")
+async def fichas_importar(request: Request) -> dict:
+    _checar_painel(request)
+    conteudo = await request.body()
+    if not fichas.ligado():
+        raise HTTPException(status_code=400, detail="fichas desligadas")
+    if fichas.PROGRESSO.get("rodando"):
+        raise HTTPException(status_code=409, detail="já tem uma importação rodando")
+    try:
+        n = await run_in_threadpool(fichas.importar_backup, conteudo)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"zip inválido ({type(e).__name__})") from e
+    return {"ok": True, "telefones": n}
+
+
+@app.post("/fichas/gerar")
+def fichas_gerar(request: Request):
+    from fastapi.responses import RedirectResponse
+    _checar_painel(request)
+    fichas.gerar_do_banco()
+    return RedirectResponse("/fichas?ok=Gerando+as+fichas+dos+históricos+do+banco", status_code=303)
+
+
+@app.post("/fichas/apagar")
+async def fichas_apagar(request: Request):
+    from urllib.parse import parse_qs, quote
+    from fastapi.responses import RedirectResponse
+    _checar_painel(request)
+    tel = (parse_qs((await request.body()).decode()).get("tel") or [""])[0]
+    apagou = fichas.apagar(tel)
+    return RedirectResponse("/fichas?ok=" + quote("Ficha apagada." if apagou else "Não havia ficha."), status_code=303)
 
 
 @app.get("/conversas", response_class=HTMLResponse)
@@ -615,6 +687,11 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
             itens.append(("Históricos do Aspa", "ok" if total else "atencao",
                           f"{total or 0} recebidos; último {html.escape(str(h.get('ultimo_recebido') or '-'))[:16]}",
                           "" if total else "Configurar no Aspa o webhook de conclusão para /aspa/historico."))
+            fc = fichas.contagem()
+            if fichas.ligado():
+                itens.append(("Fichas dos clientes", "ok" if fc.get("fichas") else "atencao",
+                              f"{fc.get('fichas', 0)} fichas" + (" (processando)" if fichas.PROGRESSO.get("rodando") else ""),
+                              "" if fc.get("fichas") else "Abrir /fichas e importar o backup do Aspa."))
         except Exception as e:  # noqa: BLE001
             itens.append(("Banco (Postgres)", "erro", f"falha ao conectar ({type(e).__name__})", "Ver se o serviço Postgres está ativo no Railway."))
 

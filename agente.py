@@ -27,6 +27,7 @@ import anthropic
 
 import asaas
 import conexao_db
+import fichas as fichas_mod
 import registro
 from area import achar_cep, verificar_cep
 
@@ -516,6 +517,14 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
               "Pergunte só o que mudou ou o que não dá para sugerir. Quando precisar "
               "do endereço, só confirme de forma PARCIAL, ex.: \"É no mesmo endereço, na Rua Pern***, no Savassi?\". "
               "Se o cliente disser que mudou, peça o novo. Copie para o pedido o que ele confirmar.")
+    if ctx.get("ficha"):
+        estado += ("\nFICHA DE CONVERSAS ANTIGAS deste número de WhatsApp (resumo automático, pode estar desatualizada): "
+                   + json.dumps(ctx["ficha"], ensure_ascii=False, sort_keys=True)
+                   + "\nUse para lembrar do cliente e SUGERIR (serviço, turno, dia, profissional), sem pedir de novo o que já está aqui. "
+                   "O cadastro do sistema, os DADOS JÁ CONHECIDOS e o que o cliente diz agora valem mais que a ficha. "
+                   "Pode chamar pelo primeiro nome da ficha; se o cliente se apresentar com outro nome, use o dele. "
+                   "Endereço da ficha: só confirme de forma PARCIAL (\"Rua Per***, no Sion?\"), nunca por inteiro. "
+                   "Nunca diga que leu conversas antigas nem cite assuntos delas.")
     if ctx.get("anterior"):
         estado += ("\nAtendimento anterior deste cliente (conversa já encerrada; só referência. NÃO cite o assunto "
                    "dele a menos que o cliente toque nele): ") + json.dumps(
@@ -763,7 +772,8 @@ def _descrever_cobrancas(lista: list[dict[str, Any]], notas: list[dict[str, Any]
 class AgenteAspa:
     def __init__(self, cliente: Any | None = None, documento: str | None = None,
                  verificar_area: Any | None = None, clima: Any | None = None, mapas: Any | None = None,
-                 transcrever: Any | None = None, cobrancas: Any | None = None, conexao: Any | None = None):
+                 transcrever: Any | None = None, cobrancas: Any | None = None, conexao: Any | None = None,
+                 fichas: Any | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
         self.verificar_area = verificar_area or verificar_cep
         if clima is None and os.environ.get("AGENTE_CLIMA", "1") == "1":
@@ -777,6 +787,7 @@ class AgenteAspa:
         self.mapas = mapas
         self.cobrancas = cobrancas or asaas
         self.conexao = conexao or conexao_db
+        self.fichas = fichas or fichas_mod
         self.documento = documento if documento is not None else carregar_documento_contexto()
         for m in _TELEFONE.finditer(self.documento):  # telefones da empresa e das unidades nao sao mascarados
             _TELEFONES_DA_EMPRESA.add(_so_digitos(m.group(0))[-8:])
@@ -940,6 +951,13 @@ class AgenteAspa:
         agora = time.time()
         ctx = iniciar_conversa_se_preciso(ler_contexto(corpo.get("context"), phone), phone, agora)
         ctx["ultima_em"] = agora
+        if "ficha" not in ctx and corpo.get("_publico") != "prestadora":
+            # ficha tirada das conversas antigas deste mesmo numero (1 leitura por conversa)
+            try:
+                ctx["ficha"] = self.fichas.ficha_do_telefone(phone) or {}
+            except Exception:
+                log.exception("fichas: falha ao ler")
+                ctx["ficha"] = {}
 
         transcrito = ""
         if (message.get("type") or "").lower() in ("audio", "ptt", "voice"):
