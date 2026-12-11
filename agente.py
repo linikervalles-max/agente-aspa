@@ -282,6 +282,7 @@ Reenvio de boleto, Pix ou nota fiscal (JÁ EMITIDOS; o cliente pede "manda o bol
 - Nota fiscal: o resultado lista as notas emitidas (N1, N2...). Use acao "enviar", forma "nota" e o numero da nota (a mais recente é N1; se o cliente não disse qual e houver mais de uma, pergunte mostrando data e valor). O sistema manda o link do PDF. "Notas fiscais: indisponível" ou nenhuma nota: diga que já deixou anotado pro financeiro mandar e use destino "financeiro".
 - FILA: se o cliente pediu mais de um documento (ex.: "os dois boletos e a nota", "ambas", "todas"), coloque TODOS em envios na MESMA resposta. Nunca mande só o primeiro e esqueça o resto. Se ainda falta conferir (CPF/CNPJ), guarde o que foi pedido e mande tudo assim que a lista vier.
 - Resultado "ok": se houver uma cobrança só e o cliente já disse boleto ou Pix, use acao "enviar" na mesma resposta. Se não disse, pergunte "Prefere boleto ou Pix?". Se houver mais de uma, mostre vencimento e valor de cada numa frase curta e pergunte qual.
+- OUTRA PERGUNTA JUNTO: se na mesma mensagem o cliente pediu um documento E perguntou outra coisa (ex.: "tenho algum pagamento em aberto? e me manda a NF"), responda a pergunta na sua mensagem usando "Cobranças do cliente" (ex.: "Você tem 2 boletos em aberto: 23/12, R$ 250,00 e 31/12, R$ 245,00. Quer que eu envie?") e coloque o documento pedido em envios. Nunca ignore a pergunta.
 - acao "enviar" (numero da lista + forma): escreva só UMA mensagem curta de introdução, ex.: "Segue o Pix da de 15/12, R$ 245,00:". NUNCA escreva link, linha digitável ou código Pix: o sistema manda o código logo depois da sua mensagem, numa mensagem sozinha. Cobrança vencida: avise numa frase curta que o valor pode vir com multa e juros.
 - Resultado "nao_confere" ou "falha": não diga se o CPF é ou não cliente. Diga que já deixou anotado pro financeiro mandar aqui e use destino "financeiro".
 - Sem cobrança em aberto (e o cliente queria boleto/Pix): diga que não achou cobrança em aberto e pergunte se pode ajudar em outra coisa (sem transferir, a não ser que ele insista: "financeiro").
@@ -675,6 +676,49 @@ def _cobrancas_validas(ctx: dict[str, Any]) -> list[dict[str, Any]] | None:
     return cob["lista"]
 
 
+_PEDE_BOLETO = re.compile(r"\bboletos?\b|segunda via", re.I)
+_PEDE_PIX = re.compile(r"copia e cola|c[oó]digo do pix|\bpix (de novo|novamente)\b|(manda|envia|reenvia)\w* o pix", re.I)
+_JA_PAGOU = re.compile(r"\b(j[aá] )?(paguei|pago|quitei|quitado)\b", re.I)
+_PEDE_NOTA = re.compile(r"\bnotas?\b|\bnfs?\b|\bnf-?e\b", re.I)
+_PEDE_TODOS = re.compile(r"\bboletos\b|\bamb[oa]s\b|\btod[oa]s\b|\bos dois\b|\bas duas\b|\bos 2\b|\bas 2\b", re.I)
+
+
+_SO_INTRO = re.compile(r"\s*(💰\s*)?(segue|seguem|aqui est|aqui vai|envio|te envio|estou enviando|vou (te )?(enviar|mandar)|mando|já (te )?(envio|mando))", re.I)
+
+
+_RESPONDE_ALGO = re.compile(r"\?|em aberto|pendente|vencid|\bpag[oa]s?\b|em dia|não (há|tem|achei)", re.I)
+
+
+def _completar_fila(ctx: dict[str, Any], fila: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rede de seguranca da fila (Dé 11/12: pediu "ambas" + nota e so veio a nota).
+    Le o que o cliente pediu nas ultimas mensagens dele e acrescenta o que o modelo esqueceu,
+    sem repetir documento ja enviado nesta conversa. Com mais de uma cobranca e pedido no singular,
+    nao adivinha (o modelo pergunta qual)."""
+    cob = ctx.get("cobranca") or {}
+    lista = _cobrancas_validas(ctx) or []
+    notas = cob.get("notas") or []
+    falas = [h.get("texto", "") for h in (ctx.get("historico") or []) if h.get("de") == "cliente"][-6:]
+    falas.append(ctx.get("_ultimo_cliente") or "")
+    texto = " ".join(falas)
+    ja = {(e.get("forma"), int(e.get("numero") or 0)) for e in fila}
+    enviados = {tuple(x) for x in cob.get("enviados") or []}
+    formas = {f for f, _ in ja}
+    extra: list[dict[str, Any]] = []
+    quer_cob = _PEDE_BOLETO.search(texto) or _PEDE_PIX.search(texto)
+    if quer_cob and lista and not _JA_PAGOU.search(texto) and not formas & {"boleto", "pix"}:
+        forma = "pix" if _PEDE_PIX.search(texto) and not _PEDE_BOLETO.search(texto) else "boleto"
+        if _PEDE_TODOS.search(texto) or len(lista) == 1:
+            extra += [{"numero": i, "forma": forma} for i in range(1, len(lista) + 1)]
+    if _PEDE_NOTA.search(texto) and notas and "nota" not in formas:
+        extra.append({"numero": 1, "forma": "nota"})
+    for e in extra:
+        chave = (e["forma"], e["numero"])
+        if chave not in ja and chave not in enviados:
+            fila.append(e)
+            ja.add(chave)
+    return fila
+
+
 def _data_br(iso: str) -> str:
     return "/".join(reversed((iso or "")[:10].split("-")))
 
@@ -984,6 +1028,7 @@ class AgenteAspa:
             fila = [e for e in (pedido_cob.get("envios") or []) if e.get("forma")]
             if not fila and pedido_cob.get("forma"):
                 fila = [{"numero": pedido_cob.get("numero"), "forma": pedido_cob.get("forma")}]
+            fila = _completar_fila(ctx, fila)
             vistos, codigos, falhou = set(), [], False
             for e in fila[:4]:  # fila: manda todos os documentos pedidos de uma vez (no maximo 4)
                 chave = (e.get("forma"), int(e.get("numero") or 0))
@@ -993,6 +1038,9 @@ class AgenteAspa:
                 parte = self._codigos_cobranca(ctx, e)
                 if parte:
                     codigos.extend(parte)
+                    env = ctx.setdefault("cobranca", {}).setdefault("enviados", [])
+                    if list(chave) not in env:
+                        env.append(list(chave))
                 else:
                     falhou = True
             if falhou and codigos:
@@ -1003,7 +1051,10 @@ class AgenteAspa:
             ctx["_diag_asaas"] = {**(ctx.get("_diag_asaas") or {}), "enviar": [f"{f}{n}" for f, n in vistos],
                                   "enviou_codigo": bool(codigos)}
             if codigos:
-                textos = codigos  # ficha + codigo sozinho numa mensagem so dele (a ficha substitui a frase do modelo)
+                # ficha + codigo sozinho numa mensagem so dele. A frase de introducao do modelo ("Segue...") sai,
+                # mas a resposta a outra pergunta feita junto (ex.: "tenho algo em aberto?") fica antes das fichas.
+                outras = [t for t in textos if not _SO_INTRO.match(t) and _RESPONDE_ALGO.search(t)][:1]
+                textos = outras + codigos
             else:
                 textos = [MENSAGEM_COBRANCA_FALHA]
                 decisao["destino"] = "financeiro"

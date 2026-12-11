@@ -341,3 +341,44 @@ def test_fila_manda_os_dois_boletos_e_a_nota():
     textos = [m["text"] for m in ag.processar(corpo(f"{CPF} quero os dois boletos e a nota"))["messages"]]
     assert len(textos) == 5
     assert "4521" in textos[0] and "4522" in textos[2] and "nota fiscal" in textos[4]
+
+
+def test_fila_completa_boletos_pedidos_antes_quando_modelo_manda_so_a_nota():
+    """Dé 11/12: pediu os boletos ("ambas") e a nota; o modelo pôs só a nota na fila."""
+    falso = AsaasFalso()
+    c2 = dict(falso.resultado["cobrancas"][0], id="pay_2", numero="4522", vencimento="2026-12-31")
+    falso.resultado["cobrancas"].append(c2)
+    ag = agente([dec([], acao="buscar", cpf=CPF), dec(["Qual?"]), dec(["Segue:"], acao="enviar", numero=1, forma="nota")], falso)
+    r1 = ag.processar(corpo(f"{CPF} preciso dos boletos e da nota"))
+    textos = [m["text"] for m in ag.processar(corpo("ambas", context=r1["context"]))["messages"]]
+    assert len(textos) == 5
+    tudo = " ".join(textos)
+    assert "4521" in tudo and "4522" in tudo and "nota fiscal" in tudo
+
+
+def test_fila_nao_reenvia_o_que_ja_foi_e_nao_adivinha_no_singular():
+    from agente import _completar_fila
+    import time as _t
+    ctx = {"cobranca": {"lista": [{"id": "a"}, {"id": "b"}], "notas": [{"link_pdf": "x"}], "em": _t.time(),
+                        "enviados": [["boleto", 1], ["boleto", 2]]},
+           "historico": [{"de": "cliente", "texto": "manda os boletos"}], "_ultimo_cliente": "agora a nota"}
+    assert _completar_fila(ctx, [{"numero": 1, "forma": "nota"}]) == [{"numero": 1, "forma": "nota"}]
+    ctx["cobranca"]["enviados"] = []
+    ctx["historico"] = [{"de": "cliente", "texto": "manda o boleto"}]
+    ctx["_ultimo_cliente"] = "e a nota"
+    assert _completar_fila(ctx, [{"numero": 1, "forma": "nota"}]) == [{"numero": 1, "forma": "nota"}]
+    ctx["_ultimo_cliente"] = "já paguei os boletos, manda a nota"
+    assert _completar_fila(ctx, []) == [{"numero": 1, "forma": "nota"}]
+
+
+def test_responde_pergunta_feita_junto_com_o_pedido_de_nota():
+    """Dé 11/12 15h28: "tenho algum pagamento em aberto? E me envia a última NF" -> só veio a NF."""
+    falso = AsaasFalso()
+    d = dec(["Você tem 1 boleto em aberto: 15/12, R$ 245,00. Quer que eu envie?"], acao="enviar", numero=1, forma="nota")
+    ag = agente([dec([], acao="buscar", cpf=CPF), d], falso)
+    textos = [m["text"] for m in ag.processar(corpo(f"{CPF} tenho pagamento em aberto? e me envia a última NF"))["messages"]]
+    assert "em aberto" in textos[0] and "nota fiscal" in textos[1]
+    d2 = dec(["Segue a nota:"], acao="enviar", numero=1, forma="nota")
+    ag2 = agente([dec([], acao="buscar", cpf=CPF), d2], AsaasFalso())
+    textos2 = [m["text"] for m in ag2.processar(corpo(f"{CPF} me manda a NF"))["messages"]]
+    assert "nota fiscal" in textos2[0] and len(textos2) == 1
