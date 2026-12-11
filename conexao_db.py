@@ -244,6 +244,37 @@ def _nome_turno(n: Any) -> str:
     return t
 
 
+def _parecido(a: str, b: str) -> bool:
+    """Mesmo nome com 1 letra de diferenca (Evelyn/Evelin/Evellyn), so para nomes de 4+ letras."""
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 4 or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) <= 1
+    curto, longo = sorted((a, b), key=len)
+    return any(longo[:i] + longo[i + 1:] == curto for i in range(len(longo)))
+
+
+def _achar_profissional(alvo: str, profissionais: list[dict]) -> list[int]:
+    """Indices das profissionais ativas com esse nome: todas as palavras ditas pelo cliente batem
+    (exato ou com 1 letra de diferenca) com palavras do nome do cadastro, a primeira com o primeiro nome."""
+    pal = [p for p in _sem_acento(alvo).replace(".", " ").split() if p not in ("a", "o", "da", "de", "do", "dos", "das", "dona", "sra")]
+    if not pal:
+        return []
+    achadas = []
+    for i, p in enumerate(profissionais):
+        if p.get("ativo") is False:
+            continue
+        nome = _sem_acento(p.get("nome")).split()
+        if not nome or not _parecido(pal[0], nome[0]):
+            continue
+        if all(any(_parecido(w, n) for n in nome[1:]) for w in pal[1:]):
+            achadas.append(i)
+    exatas = [i for i in achadas if _sem_acento(profissionais[i].get("nome")).split()[0] == pal[0]]
+    return exatas or achadas
+
+
 def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: list[dict],
                    agenda: list[dict], mapa_turnos: dict[str, str], alvo: str = "") -> dict:
     """Puro (testavel). mapa_turnos: id -> nome. Devolve contagens e, se o cliente citou uma
@@ -291,15 +322,15 @@ def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: li
     sit = [situacao(p) for p in profissionais]
     saida = {"livres": sit.count("livre"), "a_conferir": sit.count("a_conferir")}
     if alvo:
-        chave = _sem_acento(alvo).split()[0] if _sem_acento(alvo) else ""
-        achadas = [i for i, p in enumerate(profissionais)
-                   if p.get("ativo") is not False and _sem_acento(p.get("nome")).split()[:1] == [chave]]
+        achadas = _achar_profissional(alvo, profissionais)
         if not achadas:
             saida["alvo"] = "nao_encontrada"
-        elif len(achadas) > 1:
-            saida["alvo"] = "mais_de_uma"
         else:
-            saida["alvo"] = sit[achadas[0]]
+            sits = {sit[i] for i in achadas}
+            if len(sits) == 1:  # uma so, ou todas com esse nome na mesma situacao
+                saida["alvo"] = sits.pop()
+            else:
+                saida["alvo"] = "mais_de_uma"
     return saida
 
 
@@ -407,8 +438,8 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = Fals
     extra = {}
     if profissional:
         alvo = r.get("alvo")
-        extra["profissional"] = ("livre" if alvo == "livre" else "conferir" if alvo in ("a_conferir", "nao_encontrada", "mais_de_uma")
-                                 else "indisponivel")
+        extra["profissional"] = {"livre": "livre", "a_conferir": "livre_conferir", "nao_encontrada": "nao_encontrada",
+                                 "mais_de_uma": "mais_de_uma"}.get(alvo, "indisponivel")
     if r["livres"] >= max(1, int(perfil.get("profissionais") or 1)):
         return {"resultado": "ha_vaga", "motivo": "", **extra}
     if r["a_conferir"]:
@@ -425,8 +456,17 @@ def descrever_vagas(data_iso: str, turnos: list[str], r: dict, profissional: str
     elif nome and r.get("profissional") == "indisponivel":
         texto += (f" A profissional que o cliente citou ({nome}) NÃO está disponível nesse dia e turno. Diga só isso, "
                   "sem motivo, e ofereça outra profissional (se houver vaga) ou outro dia em que ela possa.")
+    elif nome and r.get("profissional") == "livre_conferir":
+        texto += (f" A profissional que o cliente citou ({nome}) está com a agenda LIVRE nesse dia e turno: diga que ela "
+                  "tem agenda livre e que a equipe confirma ao fechar.")
+    elif nome and r.get("profissional") == "nao_encontrada":
+        texto += (f" Não achei nenhuma profissional chamada {nome} no cadastro: pergunte, com naturalidade, se o nome "
+                  "está certo ou qual o nome completo dela (e peça consulta_agenda de novo com o nome corrigido).")
+    elif nome and r.get("profissional") == "mais_de_uma":
+        texto += (f" Há mais de uma profissional chamada {nome}, em situações diferentes: pergunte o sobrenome dela "
+                  "(e peça consulta_agenda de novo com nome e sobrenome).")
     elif nome:
-        texto += (f" Sobre a {nome}: não dá pra confirmar agora; diga que a gente confirma se ela pode e avise no "
+        texto += (f" Sobre a {nome}: não dá para confirmar agora; diga que a gente confirma se ela pode e avise no "
                   "resumo_para_equipe.")
     return texto
 

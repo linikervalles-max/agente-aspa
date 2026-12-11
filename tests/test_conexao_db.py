@@ -257,7 +257,14 @@ def test_profissional_pelo_nome():
     assert cx.calcular_vagas(QUINTA, ["tarde"], {}, profs, agenda, TURNOS, alvo="Francisca")["alvo"] == "livre"
     assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, [], TURNOS, alvo="Ana")["alvo"] == "nao_atende"
     assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, [], TURNOS, alvo="Joana")["alvo"] == "nao_encontrada"
-    assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, [], TURNOS, alvo="Maria")["alvo"] == "mais_de_uma"
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, [], TURNOS, alvo="Maria")["alvo"] == "livre"  # todas iguais
+    ag_maria = [{"turnos": ["Manhã"], "profissionais": [{"id": 9}]}]
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, ag_maria, TURNOS, alvo="Maria")["alvo"] == "mais_de_uma"
+    profs2 = profs + [prof(11, nome="Evellyn Costa"), prof(12, nome="Maria C")]
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs2, [], TURNOS, alvo="Evelyn")["alvo"] == "livre"  # 1 letra
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs2, [], TURNOS, alvo="Maria B")["alvo"] == "livre"  # sobrenome desempata
+    t = cx.descrever_vagas("2026-12-17", ["manha"], {"resultado": "ha_vaga", "profissional": "nao_encontrada"}, "Joana")
+    assert "nome completo" in t
     t = cx.descrever_vagas("2026-12-17", ["manha"], {"resultado": "ha_vaga", "profissional": "indisponivel"}, "francisca")
     assert "Francisca) NÃO está disponível" in t and "sem motivo" in t
 
