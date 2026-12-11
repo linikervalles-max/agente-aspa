@@ -126,3 +126,16 @@ Fase 2 (padrão, `CONEXAO_MODO=sincronizar`): copia para o Postgres, só com GET
 - `/saude` e `/resumo` mostram só contagens e horários das rotinas.
 Variáveis opcionais: `CONEXAO_HORA_CARGA` (3), `CONEXAO_MIN_AGENDA` (60), `CONEXAO_MIN_AGENDA_FORA` (60),
 `CONEXAO_DIAS_AGENDA` (30), `LEITOR_TOKEN`.
+
+## Reativação de clientes (11/12)
+
+Lembrete para quem não tem atendimento há X dias, no estilo "seu último atendimento foi em ...".
+
+- **Leitor** (`leitor/reativacao.py`): com `REATIVACAO=1`, 1x por dia a partir das `REATIVACAO_HORA` (21h) lê só os
+  atendimentos do dia de `REATIVACAO_DIAS` atrás (45) e, para cada cliente, 1 consulta: tem algo depois? Também
+  volta `REATIVACAO_RETRO_POR_NOITE` (5) dias por noite até `REATIVACAO_JANELA` (180). `REATIVACAO_STATUS` (vazio)
+  limita os status do atendimento. Teste de 1 dia: `/tentar-reativacao?data=AAAA-MM-DD` (PAINEL_SENHA).
+- **Agente**: painel `/reativacao` (PAINEL_SENHA) para aprovar/descartar; `/reativacao.csv` com os aprovados
+  (telefone; nome; data; unidade) para a campanha do Aspa; "Marcar como enviados" (volta à lista após 90 dias).
+  Botão "Não quero receber" do modelo tira o cliente para sempre (`reativacao_optout`), sem chamar a IA.
+- Nada é enviado pelo código: o disparo é feito no Aspa com o modelo aprovado.

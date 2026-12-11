@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
+import reativacao as r
 import sincronizar as s
 
 log = logging.getLogger("leitor.rotina")
@@ -125,7 +126,61 @@ class Rotina:
         minutos = self.min_agenda if self.no_horario(agora) else self.min_agenda_fora
         return agora - t >= timedelta(minutes=minutos)
 
+    def reativacao_devida(self, agora: datetime) -> bool:
+        """REATIVACAO=1 liga. 1x por dia, a partir de REATIVACAO_HORA (21h), fora do horario da agenda."""
+        if os.environ.get("REATIVACAO", "0") != "1":
+            return False
+        if agora.hour < _env_int("REATIVACAO_HORA", 21):
+            return False
+        t = self.tentou.get("reativacao")
+        return t is None or t.date() < agora.date()
+
+    def rodar_reativacao(self, dia: str = "") -> dict:
+        """Le os dias da reativacao (ou so `dia`, no teste pela pagina) e grava os candidatos."""
+        inicio = self.agora()
+        self.tentou["reativacao"] = inicio
+        self.estado["rodando"] = "reativacao"
+        hoje = inicio.date()
+        try:
+            with self.banco._con() as con:
+                r.criar(con)
+                lidos = r.dias_lidos(con)
+            dias = [datetime.fromisoformat(dia).date()] if dia else r.dias_alvo(hoje, lidos)
+            candidatos, resumo = r.varrer(self.get, hoje, dias, entre=self.atender_fila)
+            with self.banco._con() as con, con.transaction():
+                r.gravar(con, candidatos, resumo)
+            cont = {"dias": len(dias), "clientes": sum(x["clientes"] for x in resumo), "candidatos": len(candidatos),
+                    "filtro_ignorado": sum(x["filtro_ignorado"] for x in resumo)}
+            self.banco.registrar("reativacao", inicio, True, contagens=cont)
+            self.falhas_login = 0
+            return {**cont, "por_dia": [{**x, "data": x["data"].isoformat()} for x in resumo]}
+        except Exception as e:
+            erro = f"{type(e).__name__}: {str(e)[:400]}"
+            log.warning("reativacao falhou: %s", erro)
+            try:
+                self.banco.registrar("reativacao", inicio, False, erro)
+            except Exception:
+                pass
+            if type(e).__name__ == "LoginFalhou":
+                self.falhas_login, self.ultima_falha = 3, self.agora()
+                self.estado["login"] = "reativacao: login falhou; PARADO"
+            self._sair()
+            return {"erro": erro}
+        finally:
+            self.estado["rodando"] = None
+            s.PROGRESSO.clear()
+
+    def pedir_reativacao(self, dia: str, limite: float = 240.0) -> dict:
+        """Teste pela pagina /tentar-reativacao: le UM dia passado e mostra so contagens."""
+        pronto, resultado = threading.Event(), {}
+        self.fila.put((("reativacao", dia), pronto, resultado))
+        if not pronto.wait(limite):
+            return {"erro": f"passou de {int(limite)} s (continua rodando; veja o painel depois)"}
+        return resultado
+
     def passo(self) -> None:
+        if self.falhas_login < 3 and self.reativacao_devida(self.agora()):
+            self.rodar_reativacao()
         if os.environ.get("CONEXAO_ROTINAS", "0") != "1":
             return  # modo pontual (De 11/12): sem cargas automaticas; so testes e consultas pedidas
         if self.falhas_login >= 3:
@@ -284,6 +339,10 @@ class Rotina:
                 telefone, pronto, resultado = self.fila.get_nowait()
             except queue.Empty:
                 return
+            if isinstance(telefone, tuple) and telefone[0] == "reativacao":
+                resultado.update(self.rodar_reativacao(telefone[1]))
+                pronto.set()
+                continue
             if isinstance(telefone, tuple) and telefone[0] == "dia":
                 # mesmo se quem pediu desistiu de esperar: le e grava, a proxima pergunta ja acha o dia
                 self._ler_dia(telefone[1], resultado)

@@ -272,6 +272,20 @@ class _Pagina(BaseHTTPRequestHandler):
                     f"- {a['turno']} {a['hora'] or ''} ({a.get('duracao') or '?'}h) | {a['servico'] or '?'} | cliente {a['cliente']} | "
                     f"{', '.join(a['profissionais']) or 'sem profissional'}" for a in r.get("lista") or [])
             self._enviar(200, texto.encode(), "text/plain; charset=utf-8")
+        elif self.path.split("?")[0] == "/tentar-reativacao" and ok and _ROTINA:
+            # teste leve da reativacao: le UM dia passado (padrao: 45 dias atras) e mostra so contagens
+            from datetime import datetime as _dt, timedelta as _td
+            from urllib.parse import parse_qs, urlsplit
+            from zoneinfo import ZoneInfo
+            dias = int(os.environ.get("REATIVACAO_DIAS", "45") or 45)
+            dia = (parse_qs(urlsplit(self.path).query).get("data") or [""])[0][:10] or \
+                (_dt.now(ZoneInfo("America/Sao_Paulo")).date() - _td(days=dias)).isoformat()
+            r = _ROTINA.pedir_reativacao(dia)
+            texto = (f"Reativacao, dia {dia}: nao consegui ler.\n{r['erro']}" if r.get("erro") else
+                     f"Reativacao, dia {dia}: {r.get('clientes')} clientes atendidos, {r.get('candidatos')} sem nada depois "
+                     f"(candidatos), {r.get('filtro_ignorado')} sem conferir (o Conexao nao filtrou pelo cliente).\n"
+                     "A lista fica no painel /reativacao do agente.")
+            self._enviar(200, texto.encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/tentar-login" and ok and _ROTINA:
             self._enviar(200, _ROTINA.liberar_login().encode(), "text/plain; charset=utf-8")
         elif not ok:

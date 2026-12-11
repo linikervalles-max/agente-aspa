@@ -32,6 +32,7 @@ from fastapi.responses import HTMLResponse
 
 import asaas
 import conexao_db
+import reativacao_painel
 import registro
 import transcricao
 from fastapi.concurrency import run_in_threadpool
@@ -397,6 +398,10 @@ async def aspa(request: Request) -> dict:
     if request.query_params.get("publico") == "prestadora":  # fluxo das profissionais no Aspa
         corpo["_publico"] = "prestadora"
     _registrar(request, 200, f"ok, modo {MODO}", corpo)
+    if reativacao_painel.e_optout(corpo["message"].get("text")):
+        # botao "Nao quero receber" do lembrete de reativacao: tira da lista e responde sem chamar a IA
+        reativacao_painel.registrar_optout(corpo["phone"])
+        return {"context": corpo.get("context") or {}, "messages": [{"text": reativacao_painel.RESPOSTA_OPTOUT}]}
     if MODO == "eco":
         return _resposta_eco(corpo)
     if not LIGADO:
@@ -471,6 +476,86 @@ def conversa(request: Request, conversa_id: str) -> HTMLResponse:
         f"<div class='{'a' if m['de'] == 'agente' else 'c'}'>{html.escape(m['texto'])}<br>"
         f"<small>{m['quando']:%d/%m %H:%M} UTC</small></div>" for m in msgs) or "<p>Sem mensagens.</p>"
     return _pagina("Conversa", "<p><a href='/conversas'>← voltar</a></p>" + corpo)
+
+
+# ---------------------------------------------------------------- reativacao de clientes
+_SITUACOES = {"pendente": "Para conferir", "aprovado": "Aprovados (prontos para enviar)",
+              "enviado": "Enviados", "descartado": "Descartados", "nao_quer": "Pediram para não receber"}
+
+
+@app.get("/reativacao", response_class=HTMLResponse)
+def reativacao(request: Request, ver: str = "pendente", ok: str = "") -> HTMLResponse:
+    _checar_painel(request)
+    rp = reativacao_painel
+    if not rp.ligado():
+        return _pagina("Reativação de clientes", "<p>Banco não configurado (falta DATABASE_URL).</p>")
+    ver = ver if ver in _SITUACOES else "pendente"
+    try:
+        cont = rp.contagens()
+        linhas = rp.listar(ver)
+    except Exception as e:  # noqa: BLE001
+        return _pagina("Reativação de clientes", f"<p>Não consegui ler o banco ({html.escape(type(e).__name__)}).</p>")
+    dias = cont.pop("_dias", {}) if cont else {}
+    abas = " · ".join(
+        (f"<b>{html.escape(n)} ({cont.get(k, 0)})</b>" if k == ver else
+         f"<a href='/reativacao?ver={k}'>{html.escape(n)} ({cont.get(k, 0)})</a>") for k, n in _SITUACOES.items())
+    aviso = f"<p style='background:#e5f4e4;padding:8px'>{html.escape(ok)}</p>" if ok else ""
+    lidos = (f"<p><small>Dias do Conexão já conferidos: {dias.get('lidos') or 0}"
+             + (f" (de {dias['de']:%d/%m/%Y} a {dias['ate']:%d/%m/%Y})" if dias.get("de") else "")
+             + ". Clientes com atendimento marcado não aparecem.</small></p>")
+    exemplo = ""
+    if linhas:
+        exemplo = ("<details><summary>Como a mensagem fica (1º da lista)</summary><pre style='white-space:pre-wrap'>"
+                   + html.escape(rp.texto_da_mensagem(linhas[0])) + "</pre></details>")
+    corpo_tab = "".join(
+        f"<tr><td><input type=checkbox name=id value='{int(c['cliente_id'])}'></td>"
+        f"<td>{html.escape(c['nome'] or '?')}</td><td>…{html.escape(rp.final_tel(c['telefone'])[-4:])}</td>"
+        f"<td>{rp.data_br(c['ultimo'])}</td><td>{html.escape(c['servico'] or '')}</td>"
+        f"<td>{html.escape(c['unidade'] or '?')}</td></tr>" for c in linhas)
+    botoes = {
+        "pendente": "<button name=acao value=aprovado>Aprovar marcados</button> "
+                    "<button name=acao value=descartado>Descartar marcados</button>",
+        "aprovado": "<button name=acao value=pendente>Voltar para conferir</button>",
+        "descartado": "<button name=acao value=pendente>Voltar para conferir</button>",
+    }.get(ver, "")
+    marcar_todos = ("<label><input type=checkbox onclick=\"document.querySelectorAll('input[name=id]')"
+                    ".forEach(x=>x.checked=this.checked)\"> marcar todos</label>")
+    tabela = (f"<form method=post action='/reativacao?ver={ver}'>{marcar_todos if botoes else ''}<table>"
+              "<tr><th></th><th>Cliente</th><th>Tel.</th><th>Último atendimento</th><th>Serviço</th><th>Unidade</th></tr>"
+              + (corpo_tab or "<tr><td colspan=6>Ninguém aqui.</td></tr>") + f"</table><br>{botoes}</form>")
+    envio = ""
+    if ver == "aprovado" and linhas:
+        envio = ("<h3>Enviar</h3><p>1. Baixe a lista e suba na campanha do Aspa com o modelo aprovado: "
+                 "<a href='/reativacao.csv'>reativacao.csv</a></p>"
+                 "<form method=post action='/reativacao?ver=aprovado'><p>2. Depois de disparar no Aspa: "
+                 "<button name=acao value=enviado>Marcar todos os aprovados como enviados</button></p></form>")
+    return _pagina("Reativação de clientes", aviso + abas + lidos + exemplo + tabela + envio)
+
+
+@app.post("/reativacao", response_class=HTMLResponse)
+async def reativacao_decidir(request: Request, ver: str = "pendente"):
+    _checar_painel(request)
+    from urllib.parse import parse_qs, quote
+    from fastapi.responses import RedirectResponse
+    form = parse_qs((await request.body()).decode())
+    acao = (form.get("acao") or [""])[0]
+    ids = [int(x) for x in form.get("id") or [] if x.isdigit()]
+    if acao == "enviado":
+        n = await run_in_threadpool(reativacao_painel.marcar_enviados)
+        msg = f"{n} marcados como enviados. Eles só voltam para a lista depois de 90 dias."
+    else:
+        n = await run_in_threadpool(reativacao_painel.decidir, ids, acao)
+        msg = f"{n} cliente(s) movidos para: {_SITUACOES.get(acao, acao)}."
+    return RedirectResponse(f"/reativacao?ver={ver}&ok={quote(msg)}", status_code=303)
+
+
+@app.get("/reativacao.csv")
+def reativacao_csv(request: Request):
+    _checar_painel(request)
+    from fastapi.responses import Response
+    texto = reativacao_painel.csv_aprovados(reativacao_painel.listar("aprovado", 2000))
+    return Response(texto, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=reativacao.csv"})
 
 
 _INICIO = time.time()
