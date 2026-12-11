@@ -324,13 +324,17 @@ CAMPOS_CONHECIDOS = ("endereco", "bairro", "cidade", "tipo_espaco", "tamanho", "
 def _dados_conhecidos(ctx: dict[str, Any]) -> dict[str, Any]:
     """Dados do cliente que valem entre atendimentos (endereco, espaco...): os ja sabidos + os desta conversa."""
     dados = dict(ctx.get("conhecidos") or {})
-    pedido = ctx.get("pedido") or {}
-    for campo in CAMPOS_CONHECIDOS:
-        if (pedido.get(campo) or "").strip() if isinstance(pedido.get(campo), str) else pedido.get(campo):
-            dados[campo] = pedido[campo]
+    for pedido in (((ctx.get("anterior") or {}).get("pedido")) or {}, ctx.get("pedido") or {}):
+        _copiar_conhecidos(pedido, dados)
     if (ctx.get("area") or {}).get("resultado"):
         dados["area"] = ctx["area"]
     return dados
+
+
+def _copiar_conhecidos(pedido: dict[str, Any], dados: dict[str, Any]) -> None:
+    for campo in CAMPOS_CONHECIDOS:
+        if (pedido.get(campo) or "").strip() if isinstance(pedido.get(campo), str) else pedido.get(campo):
+            dados[campo] = pedido[campo]
 
 
 def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -> dict[str, Any]:
@@ -341,6 +345,11 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
     parada = ultima and desde > HORAS_CONVERSA_NOVA * 3600
     transferida_ha_tempo = ctx.get("transferido") and (not ultima or desde > HORAS_APOS_TRANSFERENCIA * 3600)
     if not (transferida_ha_tempo or parada):
+        if ctx.get("anterior") and not ctx.get("conhecidos"):
+            anteriores: dict[str, Any] = {}
+            _copiar_conhecidos((ctx["anterior"].get("pedido") or {}), anteriores)
+            if anteriores:
+                ctx["conhecidos"] = anteriores
         return ctx
     novo = _contexto_inicial(phone)
     if ctx.get("privacidade_avisada"):
