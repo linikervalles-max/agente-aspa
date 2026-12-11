@@ -433,3 +433,10 @@ def test_endereco_de_atendimento_anterior_nao_e_pedido_de_novo():
     assert ctx["conhecidos"]["endereco"].startswith("Rua Pernambuco")
     enviado = json.dumps(cli.chamadas[1], ensure_ascii=False)
     assert "DADOS JÁ CONHECIDOS" in enviado and "Rua Pernambuco, 100" in enviado
+
+
+def test_mensagem_repetida_na_rajada_e_detectada():
+    from servidor import _repetida
+    ja = ["Rua Cruzeiro do ***, 390, Jardim Industrial, Contagem. Isso?"]
+    assert _repetida("Rua Cruzeiro do ***, 390, Jardim Industrial, Contagem. Está certo?", ja)
+    assert not _repetida("Qual o serviço: limpeza da casa ou passadoria?", ja)

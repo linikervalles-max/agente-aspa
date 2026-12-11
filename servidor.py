@@ -163,6 +163,16 @@ def _juntar(atual: dict, meu: dict, novas: list[dict]) -> dict:
     return final
 
 
+def _repetida(texto: str, ja_ditas: list[str]) -> bool:
+    """Mensagem quase igual a uma que o agente acabou de mandar (ex.: confirmar o endereco duas vezes)."""
+    from difflib import SequenceMatcher
+    from area import normalizar
+    t = normalizar(texto)
+    if not t:
+        return False
+    return any(SequenceMatcher(None, t, normalizar(d)).ratio() >= 0.75 for d in ja_ditas if d)
+
+
 def _processar_em_fila(corpo: dict, diag: dict | None = None) -> dict:
     phone = str(corpo.get("phone") or "")
     texto = str((corpo.get("message") or {}).get("text") or "")
@@ -200,6 +210,16 @@ def _processar_em_fila(corpo: dict, diag: dict | None = None) -> dict:
     with _TRAVA_GERAL:
         atual = _ULTIMO_CTX.get(phone)
         if atual is not None and _VERSAO.get(phone, 0) != versao_inicio:
+            # Outra chamada (rajada) respondeu enquanto esta pensava: nao repete o que ela ja disse.
+            ja_ditas = [h.get("texto", "") for h in (atual.get("historico") or [])[-6:] if h.get("de") == "agente"]
+            msgs = saida.get("messages") or []
+            manter = [m for m in msgs if not _repetida(m.get("text") or "", ja_ditas)]
+            if len(manter) < len(msgs):
+                tiradas = {m.get("text") for m in msgs if m not in manter}
+                novas = [n for n in novas if not (n.get("de") == "agente" and n.get("texto") in tiradas)]
+                saida["messages"] = manter
+                if diag is not None:
+                    diag["mensagens_repetidas_tiradas"] = len(msgs) - len(manter)
             meu = _juntar(atual, meu, novas)
             if diag is not None:
                 diag["juntou_com_outra"] = True
