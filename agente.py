@@ -145,7 +145,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
             "properties": {
                 "data": {"type": "string", "description": "AAAA-MM-DD, ou vazio"},
                 "turnos": {"type": "array", "items": {"type": "string", "enum": ["manha", "tarde", "noite"]},
-                           "description": "Diária de 8h ou 6h = manha e tarde. 4h = o turno que o cliente quer (sem preferência: manha)."},
+                           "description": "Diária de 8h ou 6h = manha e tarde. 4h = o turno que o cliente quer. Cliente não disse o turno = lista vazia (consultamos manhã e tarde)."},
                 "precisa_passar": {"type": "boolean", "description": "true se o serviço inclui passar roupa"},
                 "profissional": {"type": "string", "description": "Primeiro nome da profissional que o cliente pediu ou citou (ex.: 'Francisca'); vazio se não citou."},
             },
@@ -264,7 +264,7 @@ Nosso sistema de agenda e cadastro (quando o estado traz "Cadastro deste telefon
 - Cliente já cadastrado: use o nome e os locais para NÃO pedir de novo o que já temos. Antes de usar um endereço, confirme de forma parcial e ANONIMIZADA, exatamente como vem no estado, ex.: "É no mesmo endereço, na Rua Per***, no Sion?". Nunca complete a rua mascarada, nunca leia número, complemento, telefone, e-mail, CPF/CNPJ ou nascimento do cadastro, e não diga que puxou do sistema. Se o cliente disser que mudou, peça o novo normalmente. Se houver mais de um cadastro ou local, pergunte qual.
 - Atendimentos marcados: pode confirmar data, turno e horário quando o cliente perguntar ("Tá marcado pra quinta, 11/12, de manhã"). Nunca diga nome, telefone ou qualquer dado da profissional. PAGAMENTO PENDENTE: confirme o horário e, se o cliente falar de pagamento, siga as regras de pagamento (destino "financeiro" para cobrança já emitida). Remarcar ou cancelar continua com destino "alteracao_data" ou "cancelamento".
 - Profissional pelo nome: se o cliente pedir ou citar uma profissional ("a Francisca pode?"), coloque o primeiro nome em consulta_agenda.profissional. Responda só se ela está disponível ou não naquele dia e turno. Nunca diga o motivo, restrições, observações, endereço, telefone ou qualquer dado dela, nem fale de outras profissionais pelo nome.
-- Vaga: quando o cliente quer um dia, use consulta_agenda (data e turnos). O resultado vem em "Vaga para...": "HÁ" = diga que tem disponibilidade nesse dia e que a gente confirma a profissional ao fechar (nunca diga que já está reservado); "NÃO há" = ofereça outro dia ou turno; "não dá pra afirmar" = não diga que tem nem que não tem, siga coletando e avise no resumo_para_equipe. Antecedência mínima e regras de mesmo dia do documento continuam valendo.
+- Vaga: quando o cliente quer um dia ou pergunta se tem disponibilidade (ou se uma profissional pode) num dia, use consulta_agenda NA MESMA HORA, mesmo sem saber o turno (turnos vazio) e mesmo sem os outros dados do pedido. Nunca responda "se ela pode, a gente confirma" nem pergunte o turno antes de consultar. Só não consulte se o dia já for recusado pelas regras (antecedência, fim de semana, feriado). O resultado vem em "Vaga para...": "HÁ" = diga que tem disponibilidade nesse dia e que a gente confirma a profissional ao fechar (nunca diga que já está reservado); "NÃO há" = ofereça outro dia ou turno; "não dá pra afirmar" = não diga que tem nem que não tem, siga coletando e avise no resumo_para_equipe. Antecedência mínima e regras de mesmo dia do documento continuam valendo.
 
 Quando transferir (destino diferente de "continuar"):
 - Reclamação, cliente irritado, dano, atraso ou profissional que não foi: "reclamacao", na hora. Reconheça em uma frase, sem se desculpar repetidamente, e não tente resolver sozinho.
@@ -776,18 +776,27 @@ class AgenteAspa:
             tipo = conexao_db.tipo_cliente(cli.get("tipo"), *[l.get("tipo") for l in locais[:1]])
         perfil = {"tipo": tipo, "aceita_fumante": cli.get("aceita_fumante"), "animais": cli.get("animais"),
                   "precisa_passar": bool(pedido_ag.get("precisa_passar"))}
-        turnos = [t for t in pedido_ag.get("turnos") or [] if t] or ["manha"]
-        try:
-            prof = (pedido_ag.get("profissional") or "").strip()
-            r = self.conexao.vagas(pedido_ag["data"], turnos, perfil, profissional=prof) if prof else \
-                self.conexao.vagas(pedido_ag["data"], turnos, perfil)
-        except Exception:
-            log.exception("conexao: falha na consulta de vaga")
-            r = {"resultado": "equipe_confirma", "motivo": "falha na consulta"}
-        ctx["_diag_conexao"] = {**(ctx.get("_diag_conexao") or {}), "vaga": r.get("resultado"), "motivo": r.get("motivo")}
-        if prof:
-            return self.conexao.descrever_vagas(pedido_ag["data"], turnos, r, prof)
-        return self.conexao.descrever_vagas(pedido_ag["data"], turnos, r)
+        turnos = [t for t in pedido_ag.get("turnos") or [] if t]
+        # cliente nao disse o turno: consulta manha e tarde separadas (a 2a usa o dia ja lido)
+        grupos = [turnos] if turnos else [["manha"], ["tarde"]]
+        prof = (pedido_ag.get("profissional") or "").strip()
+        textos, diag = [], []
+        for tg in grupos:
+            try:
+                r = self.conexao.vagas(pedido_ag["data"], tg, perfil, profissional=prof) if prof else \
+                    self.conexao.vagas(pedido_ag["data"], tg, perfil)
+            except Exception:
+                log.exception("conexao: falha na consulta de vaga")
+                r = {"resultado": "equipe_confirma", "motivo": "falha na consulta"}
+            diag.append({"turnos": tg, "vaga": r.get("resultado"), "motivo": r.get("motivo"),
+                         "profissional": r.get("profissional")})
+            textos.append(self.conexao.descrever_vagas(pedido_ag["data"], tg, r, prof) if prof else
+                          self.conexao.descrever_vagas(pedido_ag["data"], tg, r))
+        ctx["_diag_conexao"] = {**(ctx.get("_diag_conexao") or {}), "vaga": diag[0]["vaga"], "motivo": diag[0]["motivo"],
+                                "consultas_vaga": diag}
+        if not turnos:
+            textos.insert(0, "O cliente não disse o turno; consultei manhã e tarde:")
+        return " ".join(textos)
 
     def processar(self, corpo: dict[str, Any]) -> dict[str, Any]:
         saida = self._processar(corpo)

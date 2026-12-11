@@ -260,3 +260,15 @@ def test_profissional_pelo_nome():
     assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, [], TURNOS, alvo="Maria")["alvo"] == "mais_de_uma"
     t = cx.descrever_vagas("2026-12-17", ["manha"], {"resultado": "ha_vaga", "profissional": "indisponivel"}, "francisca")
     assert "Francisca) NÃO está disponível" in t and "sem motivo" in t
+
+
+def test_sem_turno_consulta_manha_e_tarde():
+    d = dec(["..."], data="2026-12-14")
+    d["consulta_agenda"]["turnos"] = []
+    modelo = Modelo([d, dec(["Segunda tem sim."])])
+    cxf = ConexaoFalsa(clientes=[{"nome": "Empresa X", "tipo": "PJ", "locais": []}])
+    ag = AgenteAspa(cliente=modelo, documento="doc", verificar_area=lambda c: {}, conexao=cxf)
+    ag.processar({"phone": "5531999990000", "message": {"type": "text", "text": "tem vaga segunda?"}})
+    assert [v[1] for v in cxf.vagas_pedidas] == [["manha"], ["tarde"]]
+    estado = _estado(modelo.chamadas[1])
+    assert "consultei manhã e tarde" in estado and "14/12" in estado
