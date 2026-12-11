@@ -180,6 +180,8 @@ class _Pagina(BaseHTTPRequestHandler):
                           "clientes": sit.get("conexao_clientes"), "ultimas": (sit.get("execucoes") or [])[:4],
                           "erro_banco": sit.get("erro_banco")}
             self._enviar(200, json.dumps(resumo, ensure_ascii=False).encode(), "text/plain; charset=utf-8")
+        elif self.path.split("?")[0] == "/tentar-login" and ok and _ROTINA:
+            self._enviar(200, _ROTINA.liberar_login().encode(), "text/plain; charset=utf-8")
         elif not ok:
             texto = ("Falta a variavel PAINEL_SENHA neste servico." if not senha
                      else "Digite qualquer usuario e a PAINEL_SENHA.")

@@ -381,3 +381,24 @@ def test_agenda_so_das_7_as_20(monkeypatch):
     assert not r.agenda_devida(datetime(2026, 12, 11, 6, 59, tzinfo=BR))
     assert r.agenda_devida(datetime(2026, 12, 11, 7, 0, tzinfo=BR))
     assert r.agenda_devida(datetime(2026, 12, 12, 10, 0, tzinfo=BR))  # sabado tambem
+
+
+def test_tentar_login_libera_uma_tentativa(monkeypatch):
+    class LoginFalhou(RuntimeError):
+        pass
+
+    tentativas = []
+
+    def abrir():
+        tentativas.append(1)
+        raise LoginFalhou("POST /auth_api/business_unit/login 401")
+
+    relogio = [datetime(2026, 12, 10, 10, 0, tzinfo=BR)]
+    r = Rotina(BancoFalso(), abrir, agora=lambda: relogio[0])
+    r.falhas_login = 3
+    r.passo()
+    assert tentativas == []
+    assert r.liberar_login().startswith("ok")
+    r.passo()
+    r.passo()
+    assert len(tentativas) == 1 and r.falhas_login == 3  # 401 de novo: parado outra vez

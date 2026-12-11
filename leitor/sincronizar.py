@@ -527,7 +527,7 @@ class Banco:
                             "OR COALESCE((contagens->>'clientes')::int, 0) > 0)", (tipo,)).fetchone()
         return r[0] if r else None
 
-    def falhas_login_recentes(self, horas: int = 6) -> tuple[int, datetime | None, bool]:
+    def falhas_login_recentes(self, horas: int = 24) -> tuple[int, datetime | None, bool]:
         """Falhas de login seguidas mais recentes (ultimas `horas`) e quando foi a ultima."""
         with self._con() as con:
             linhas = con.execute("SELECT ok, erro, fim FROM conexao_execucoes WHERE fim > now() - %s * interval '1 hour' "

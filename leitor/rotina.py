@@ -174,6 +174,15 @@ class Rotina:
             self.estado["rodando"] = None
 
     # ------------------------------------------------------------------ consulta pontual
+    def liberar_login(self) -> str:
+        """Pedido da pessoa (pagina /tentar-login): libera UMA tentativa de login agora."""
+        if self.estado.get("rodando"):
+            return "ja esta rodando; espere terminar"
+        self.falhas_login, self.ultima_falha = 2, None  # se falhar de novo, para outra vez
+        self.tentou.pop("cadastro", None)
+        self.estado["login"] = "1 tentativa liberada pela pagina /tentar-login"
+        return "ok: 1 tentativa de login nos proximos segundos; veja o /resumo em 5 minutos"
+
     def pedir_cliente(self, telefone: str, limite: float = 10.0) -> dict:
         """Chamado pela thread da pagina. Espera ate `limite` segundos."""
         final = s.final_tel(telefone)
@@ -217,7 +226,12 @@ class Rotina:
         self.banco.criar()
         try:  # falhas de login de antes do deploy continuam valendo (o deploy nao zera a espera)
             n, quando, recusado = self.banco.falhas_login_recentes()
-            if n and recusado:
+            if n >= 3:
+                # muitas falhas seguidas: nenhum deploy tenta sozinho; so a pagina /tentar-login libera
+                self.falhas_login, self.ultima_falha = 3, quando
+                self.estado["login"] = (f"falhou {n}x seguidas; PARADO. Confira o login numa janela anonima e "
+                                        "abra /tentar-login (com a PAINEL_SENHA) para 1 tentativa")
+            elif n and recusado:
                 # a ultima foi recusa de usuario/senha: um deploy novo (ex.: variavel corrigida) tenta 1 vez ja
                 self.falhas_login, self.ultima_falha = 2, None
                 self.estado["login"] = "usuario/senha recusados antes do deploy; 1 tentativa agora"
