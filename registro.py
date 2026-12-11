@@ -174,3 +174,40 @@ def resumo_historicos() -> dict[str, Any]:
     except Exception:
         log.exception("falha ao ler historicos")
         return {"erro": "falha ao ler o banco"}
+
+
+_PERIODOS = {
+    "hoje": "date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'",
+    "7 dias": "now() - interval '7 days'",
+    "30 dias": "now() - interval '30 days'",
+}
+
+
+def volume(horas_parada: int = 12) -> dict[str, Any]:
+    """Volumetria por periodo: conversas, clientes, mensagens e o que o agente resolveu x passou para a equipe.
+    Resolvida pelo agente = sem transferencia e parada ha mais de `horas_parada` horas."""
+    if not ligado():
+        return {}
+    _garantir_tabela()
+    out: dict[str, Any] = {}
+    with _conectar() as con:
+        for nome, desde in _PERIODOS.items():
+            c = con.execute(
+                f"SELECT count(*), count(DISTINCT phone), "
+                f"count(*) FILTER (WHERE destino <> ''), "
+                f"count(*) FILTER (WHERE destino = '' AND atualizado < now() - make_interval(hours => %s)), "
+                f"count(*) FILTER (WHERE destino = '' AND atualizado >= now() - make_interval(hours => %s)) "
+                f"FROM conversas WHERE inicio >= {desde}", (horas_parada, horas_parada)).fetchone()
+            m = con.execute(
+                f"SELECT count(*) FILTER (WHERE de = 'cliente'), count(*) FILTER (WHERE de <> 'cliente') "
+                f"FROM mensagens WHERE quando >= {desde}").fetchone()
+            out[nome] = {"conversas": c[0], "clientes": c[1], "passadas_para_equipe": c[2],
+                         "resolvidas_pelo_agente": c[3], "em_andamento": c[4],
+                         "mensagens_clientes": m[0], "mensagens_agente": m[1]}
+        out["destinos_30_dias"] = dict(con.execute(
+            "SELECT destino, count(*) FROM conversas WHERE inicio >= now() - interval '30 days' AND destino <> '' "
+            "GROUP BY destino ORDER BY 2 DESC").fetchall())
+        out["por_dia"] = [(str(d), n) for d, n in con.execute(
+            "SELECT (inicio AT TIME ZONE 'America/Sao_Paulo')::date AS d, count(*) FROM conversas "
+            "WHERE inicio >= now() - interval '30 days' GROUP BY d ORDER BY d").fetchall()]
+    return out

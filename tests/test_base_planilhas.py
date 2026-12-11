@@ -112,3 +112,13 @@ def test_agente_ve_elogiadas_e_evitar_sem_comentario(monkeypatch):
     monkeypatch.setattr(b, "do_telefone", lambda p: {"cadastro": {}, "csat": regs})
     q = quadro_resumo({"pedido": {}}, "orcamento", "5531999990000")
     assert "CSAT Reclamação: Rita" in q
+
+
+def test_tela_de_volume_monta_tabela_e_percentuais():
+    import servidor
+    v = {p: {"conversas": 10, "clientes": 8, "passadas_para_equipe": 4, "resolvidas_pelo_agente": 5, "em_andamento": 1,
+             "mensagens_clientes": 40, "mensagens_agente": 45} for p in ("hoje", "7 dias", "30 dias")}
+    v["destinos_30_dias"] = {"orcamento": 3, "humano": 1}
+    v["por_dia"] = [("2026-12-10", 4), ("2026-12-11", 6)]
+    h = servidor._html_volume(v)
+    assert "Resolvidas pelo agente" in h and "5 (50%)" in h and "4 (40%)" in h and "orcamento" in h and "11/12" in h

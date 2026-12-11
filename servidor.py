@@ -454,6 +454,50 @@ table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid #ddd;
 small{{color:#777}} a{{color:#1a6b35}}</style><h2>{html.escape(titulo)}</h2>{corpo}</html>""")
 
 
+@app.get("/volume", response_class=HTMLResponse)
+def volume_painel(request: Request) -> HTMLResponse:
+    """Volumetria de conversas e mensagens (hoje, 7 e 30 dias) e quanto o agente resolveu sozinho."""
+    _checar_painel(request)
+    if not registro.ligado():
+        return _pagina("Volume de conversas", "<p>Banco não configurado (falta DATABASE_URL).</p>")
+    try:
+        v = registro.volume()
+    except Exception as e:  # noqa: BLE001
+        return _pagina("Volume de conversas", f"<p>Não consegui ler o banco ({html.escape(type(e).__name__)}).</p>")
+    return _pagina("Volume de conversas", _html_volume(v))
+
+
+def _pct(a: int, b: int) -> str:
+    return f" ({round(100 * a / b)}%)" if b else ""
+
+
+def _html_volume(v: dict) -> str:
+    rotulos = [("conversas", "Conversas"), ("clientes", "Clientes diferentes"), ("mensagens_clientes", "Mensagens de clientes"),
+               ("mensagens_agente", "Mensagens do agente"), ("resolvidas_pelo_agente", "Resolvidas pelo agente"),
+               ("passadas_para_equipe", "Passadas para a equipe"), ("em_andamento", "Em andamento")]
+    periodos = [p for p in ("hoje", "7 dias", "30 dias") if p in v]
+    linhas = ""
+    for k, rot in rotulos:
+        cels = ""
+        for p in periodos:
+            n = v[p].get(k, 0)
+            extra = _pct(n, v[p].get("conversas", 0)) if k in ("resolvidas_pelo_agente", "passadas_para_equipe") else ""
+            cels += f"<td>{n}{extra}</td>"
+        linhas += f"<tr><td>{rot}</td>{cels}</tr>"
+    tabela = ("<table><tr><th></th>" + "".join(f"<th>{p.capitalize()}</th>" for p in periodos) + "</tr>" + linhas + "</table>")
+    dest = v.get("destinos_30_dias") or {}
+    tab_dest = ("<h3>Para onde foram (30 dias)</h3><table>" + "".join(
+        f"<tr><td>{html.escape(str(d))}</td><td>{n}</td></tr>" for d, n in dest.items()) + "</table>") if dest else ""
+    dias = v.get("por_dia") or []
+    maior = max((n for _, n in dias), default=0) or 1
+    barras = ("<h3>Conversas por dia (30 dias)</h3><table>" + "".join(
+        f"<tr><td style='width:90px'>{d[8:10]}/{d[5:7]}</td><td><div style='background:#1a6b35;height:12px;"
+        f"width:{max(2, int(300 * n / maior))}px;display:inline-block'></div> {n}</td></tr>" for d, n in dias) + "</table>") if dias else ""
+    nota = ("<p><small>Resolvida pelo agente = sem transferência e parada há mais de 12 h. Conversa = cada atendimento "
+            "(um novo começa após transferência ou 12 h parada). Horário de Brasília.</small></p>")
+    return tabela + nota + tab_dest + barras
+
+
 @app.get("/fichas", response_class=HTMLResponse)
 def fichas_painel(request: Request, tel: str = "", ok: str = "") -> HTMLResponse:
     """Fichas dos clientes tiradas das conversas antigas: importar o backup, gerar do banco, ver e apagar (LGPD)."""
@@ -711,6 +755,12 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
             itens.append(("Históricos do Aspa", "ok" if total else "atencao",
                           f"{total or 0} recebidos; último {html.escape(str(h.get('ultimo_recebido') or '-'))[:16]}",
                           "" if total else "Configurar no Aspa o webhook de conclusão para /aspa/historico."))
+            try:
+                vol = registro.volume().get("hoje") or {}
+                itens.append(("Volume hoje", "ok", f"{vol.get('conversas', 0)} conversas · {vol.get('mensagens_clientes', 0)} msgs de clientes · "
+                              f"{vol.get('passadas_para_equipe', 0)} passadas para a equipe · <a href='/volume'>ver 7 e 30 dias</a>", ""))
+            except Exception:  # noqa: BLE001
+                pass
             fc = fichas.contagem()
             if fichas.ligado():
                 itens.append(("Fichas dos clientes", "ok" if fc.get("fichas") else "atencao",
@@ -859,7 +909,8 @@ def status(request: Request) -> HTMLResponse:
     return _pagina("Status do agente", f"<p><small>Atualizado {_hora_brt()} (horário de Brasília). Recarregue a página para atualizar.</small></p>"
                    f"<table><tr><th>Peça</th><th></th><th>Situação</th><th>O que fazer</th></tr>{linhas}</table>"
                    "<p><small>Detalhes técnicos: <a href='/diagnostico'>/diagnostico</a> · <a href='/saude'>/saude</a> · "
-                   "<a href='/conversas'>conversas</a> · <a href='/rota'>rota e chegada</a></small></p>")
+                   "<a href='/conversas'>conversas</a> · <a href='/volume'>volume</a> · <a href='/fichas'>fichas</a> · "
+                   "<a href='/rota'>rota e chegada</a></small></p>")
 
 
 @app.get("/rota", response_class=HTMLResponse)
