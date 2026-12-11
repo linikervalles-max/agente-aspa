@@ -180,7 +180,9 @@ def linha_agenda(os_: dict, status_aba: int) -> dict | None:
         "os_id": int(os_["id"]),
         "codigo": str(os_.get("code") or ""),
         "data": dia(os_.get("date_attendance") or os_.get("attendance_date")),
-        "hora": str(os_.get("hour") or os_.get("start_time") or "")[:8] or None,
+        # start_time = hora de inicio; "hour" no Conexao e a DURACAO em horas (4, 6, 8...)
+        "hora": str(os_.get("start_time") or "")[:5] or None,
+        "duracao_h": os_.get("hour"),
         "inicio": str(os_.get("start_time") or "")[:8] or None,
         "turnos": [t["nome"] for t in turnos if t["nome"]],
         "status": os_.get("status"),
@@ -413,6 +415,8 @@ CREATE TABLE IF NOT EXISTS conexao_agenda (
     qtd_profissionais INT, profissionais JSONB, atualizado TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS conexao_agenda_data ON conexao_agenda (data);
+ALTER TABLE conexao_agenda ADD COLUMN IF NOT EXISTS duracao_h TEXT;
+CREATE TABLE IF NOT EXISTS conexao_dias (data DATE PRIMARY KEY, lido_em TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS conexao_agenda_finais ON conexao_agenda USING GIN (cliente_finais);
 CREATE TABLE IF NOT EXISTS conexao_profissionais (
     id BIGINT PRIMARY KEY, nome TEXT, status TEXT, ativo BOOLEAN, cidade TEXT, bairro TEXT,
@@ -478,8 +482,8 @@ class Banco:
                 con.execute(
                     """INSERT INTO conexao_agenda (os_id, codigo, data, hora, inicio, turnos, status, aba,
                        status_pagamento, cliente_id, cliente_nome, cliente_telefones, cliente_finais, servico,
-                       endereco_id, area_id, qtd_profissionais, profissionais)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
+                       endereco_id, area_id, qtd_profissionais, profissionais, duracao_h)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)
                        ON CONFLICT (os_id) DO UPDATE SET codigo=EXCLUDED.codigo, data=EXCLUDED.data,
                        hora=EXCLUDED.hora, inicio=EXCLUDED.inicio, turnos=EXCLUDED.turnos, status=EXCLUDED.status,
                        aba=EXCLUDED.aba, status_pagamento=EXCLUDED.status_pagamento, cliente_id=EXCLUDED.cliente_id,
@@ -487,12 +491,13 @@ class Banco:
                        cliente_finais=EXCLUDED.cliente_finais, servico=EXCLUDED.servico,
                        endereco_id=EXCLUDED.endereco_id, area_id=EXCLUDED.area_id,
                        qtd_profissionais=EXCLUDED.qtd_profissionais, profissionais=EXCLUDED.profissionais,
-                       atualizado=now()""",
+                       duracao_h=EXCLUDED.duracao_h, atualizado=now()""",
                     (l["os_id"], l["codigo"], l["data"], l["hora"], l["inicio"], l["turnos"],
                      _int(l["status"]), l["aba"], l["status_pagamento"], _int(l["cliente_id"]), l["cliente_nome"],
                      l["cliente_telefones"], [final_tel(t) for t in l["cliente_telefones"]], l["servico"],
                      _int(l["endereco_id"]), _int(l["area_id"]), _int(l["qtd_profissionais"]),
-                     json.dumps(l["profissionais"], ensure_ascii=False)))
+                     json.dumps(l["profissionais"], ensure_ascii=False),
+                     None if l.get("duracao_h") is None else str(l["duracao_h"])))
             for tid, nome in turnos.items():
                 con.execute("INSERT INTO conexao_turnos (id, nome) VALUES (%s, %s) "
                             "ON CONFLICT (id) DO UPDATE SET nome = EXCLUDED.nome", (str(tid), nome))
@@ -501,7 +506,27 @@ class Banco:
         """Substitui so os atendimentos de um dia (teste/consulta pontual)."""
         with self._con() as con, con.transaction():
             con.execute("DELETE FROM conexao_agenda WHERE data = %s", (dia,))
-        self._inserir_agenda(linhas, turnos)
+            self._inserir_agenda(linhas, turnos, con)
+            con.execute("INSERT INTO conexao_dias (data) VALUES (%s) ON CONFLICT (data) DO UPDATE SET lido_em = now()",
+                        (dia,))
+
+    def atualizar_disponibilidade(self, semana: list[dict], hoje: date) -> int:
+        """1 consulta (weekly_schedule) atualiza grade semanal, folgas e fumante de todas as profissionais."""
+        n = 0
+        with self._con() as con, con.transaction():
+            for sem in semana:
+                if not sem.get("id"):
+                    continue
+                r = con.execute(
+                    """INSERT INTO conexao_profissionais (id, nome, fumante, disponibilidade, ausencias)
+                       VALUES (%s,%s,%s,%s::jsonb,%s::jsonb)
+                       ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome, fumante=EXCLUDED.fumante,
+                       disponibilidade=EXCLUDED.disponibilidade, ausencias=EXCLUDED.ausencias, atualizado=now()""",
+                    (int(sem["id"]), sem.get("name"), _b(sem.get("smoker")),
+                     json.dumps(disponibilidade(sem.get("provider_availability"))),
+                     json.dumps(ausencias(sem.get("provider_absence"), hoje))))
+                n += r.rowcount
+        return n
 
     def gravar_profissionais(self, linhas: list[dict]) -> None:
         with self._con() as con, con.transaction():

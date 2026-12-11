@@ -213,6 +213,19 @@ class _Pagina(BaseHTTPRequestHandler):
                 tel = (parse_qs(urlsplit(self.path).query).get("telefone") or [""])[0]
                 r = _ROTINA.pedir_cliente(tel)
                 self._enviar(200, json.dumps(r).encode(), "application/json")
+        elif self.path.split("?")[0] == "/dia":
+            # para o agente (LEITOR_TOKEN): le um dia sob demanda e grava em conexao_agenda; so devolve contagens
+            from urllib.parse import parse_qs, urlsplit
+            token = os.environ.get("LEITOR_TOKEN", "")
+            if not token or not _ROTINA:
+                self._enviar(503, b'{"erro": "consulta desligada"}', "application/json")
+            elif not hmac.compare_digest(self.headers.get("authorization", ""), f"Bearer {token}"):
+                self._enviar(401, b'{"erro": "token"}', "application/json")
+            else:
+                dia = (parse_qs(urlsplit(self.path).query).get("data") or [""])[0][:10]
+                r = _ROTINA.pedir_dia(dia, limite=25)
+                saida = {"ok": not r.get("erro"), "atendimentos": r.get("atendimentos"), "erro": (r.get("erro") or "")[:100]}
+                self._enviar(200, json.dumps(saida).encode(), "application/json")
         elif self.path.split("?")[0] in ("/saude", "/"):
             # sem senha: so o estado, o erro e contagens (nenhum formato, nenhum dado)
             resumo = {"estado": _ULTIMO.get("estado"), "erro": _ULTIMO.get("erro"), "segundos": _ULTIMO.get("segundos"),
@@ -247,7 +260,7 @@ class _Pagina(BaseHTTPRequestHandler):
                 texto = f"Dia {dia}: nao consegui ler.\n{r['erro']}"
             else:
                 texto = f"Dia {dia}: {r['atendimentos']} atendimentos, {r['profissionais']} profissionais\n\n" + "\n".join(
-                    f"- {a['turno']} {a['hora'] or ''} | {a['servico'] or '?'} | cliente {a['cliente']} | "
+                    f"- {a['turno']} {a['hora'] or ''} ({a.get('duracao') or '?'}h) | {a['servico'] or '?'} | cliente {a['cliente']} | "
                     f"{', '.join(a['profissionais']) or 'sem profissional'}" for a in r.get("lista") or [])
             self._enviar(200, texto.encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/tentar-login" and ok and _ROTINA:

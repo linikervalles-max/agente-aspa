@@ -208,7 +208,8 @@ def test_ponta_a_ponta_no_postgres(banco):
            "service": {"name": "Diária 4h"}, "address_id": 70,
            "providers": [{"provider_id": 7, "provider": {"id": 7, "name": "Ana"}}]}
     linha = s.linha_agenda(os_, 1)
-    banco.gravar_agenda([linha], {1: "Manhã", 2: "Tarde"}, hoje, 30)
+    linha.pop("_turnos")
+    banco.gravar_dia([linha], {1: "Manhã", 2: "Tarde"}, dia)
     base = {"status": "Ativo", "ativo": True, "cidade": None, "bairro": None, "preferencia_id": None,
             "fumante": False, "medo_animais": None, "habilidades": [], "contratacao": None, "observacoes": None,
             "consideracoes": None, "ausencias": []}
@@ -245,3 +246,17 @@ def test_agenda_fresca_de_dia_e_de_noite():
     assert cx.agenda_fresca(br(10, 19), br(11, 3)) and cx.agenda_fresca(br(10, 19), br(11, 7, 20))
     # 9h: precisa da leitura do dia
     assert not cx.agenda_fresca(br(10, 19), br(11, 9))
+
+
+def test_profissional_pelo_nome():
+    profs = [prof(7, nome="Francisca Silva"), prof(8, nome="Ana Souza", disponibilidade={"qui": [2]}),
+             prof(9, nome="Maria A"), prof(10, nome="Maria B")]
+    agenda = [{"turnos": ["Manhã"], "profissionais": [{"id": 7}]}]
+    r = cx.calcular_vagas(QUINTA, ["manha"], {}, profs, agenda, TURNOS, alvo="francisca")
+    assert r["alvo"] == "ocupada"
+    assert cx.calcular_vagas(QUINTA, ["tarde"], {}, profs, agenda, TURNOS, alvo="Francisca")["alvo"] == "livre"
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, [], TURNOS, alvo="Ana")["alvo"] == "nao_atende"
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, [], TURNOS, alvo="Joana")["alvo"] == "nao_encontrada"
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, [], TURNOS, alvo="Maria")["alvo"] == "mais_de_uma"
+    t = cx.descrever_vagas("2026-12-17", ["manha"], {"resultado": "ha_vaga", "profissional": "indisponivel"}, "francisca")
+    assert "Francisca) NÃO está disponível" in t and "sem motivo" in t

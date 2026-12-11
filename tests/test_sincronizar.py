@@ -426,7 +426,9 @@ def test_teste_de_um_dia_pela_fila(pg_url):
     t.join()
     assert resp["atendimentos"] == 2 and resp["lista"][0]["profissionais"] == ["Ana"]
     assert r.falhas_login == 0
-    assert all(p.get("filter[start_date]") == "2026-12-11" == p.get("filter[end_date]") for _, p in api.chamadas)
+    assert all(p.get("filter[start_date]") == "2026-12-11" == p.get("filter[end_date]")
+               for c, p in api.chamadas if c.endswith("order_services"))
+    assert sum(1 for c, _ in api.chamadas if c.endswith("weekly_schedule")) == 1
 
 
 def test_sem_rotinas_automaticas_por_padrao(monkeypatch):

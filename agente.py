@@ -128,7 +128,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
         "consulta_agenda": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["data", "turnos", "precisa_passar"],
+            "required": ["data", "turnos", "precisa_passar", "profissional"],
             "description": "Pré-checagem de vaga ANTES de responder, quando o cliente quer saber se tem disponibilidade "
                            "num dia (ou já disse o dia que quer). data vazia = não precisa. Só quando o estado diz "
                            "\"Consulta de vagas LIGADA\".",
@@ -137,6 +137,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "turnos": {"type": "array", "items": {"type": "string", "enum": ["manha", "tarde", "noite"]},
                            "description": "Diária de 8h ou 6h = manha e tarde. 4h = o turno que o cliente quer (sem preferência: manha)."},
                 "precisa_passar": {"type": "boolean", "description": "true se o serviço inclui passar roupa"},
+                "profissional": {"type": "string", "description": "Primeiro nome da profissional que o cliente pediu ou citou (ex.: 'Francisca'); vazio se não citou."},
             },
         },
         "pedido": {
@@ -248,6 +249,7 @@ Reenvio de boleto, Pix ou nota fiscal (JÁ EMITIDOS; o cliente pede "manda o bol
 Nosso sistema de agenda e cadastro (quando o estado traz "Cadastro deste telefone" ou "Consulta de vagas LIGADA"):
 - Cliente já cadastrado: use o nome e os locais para NÃO pedir de novo o que já temos. Antes de usar um endereço, confirme de forma parcial e ANONIMIZADA, exatamente como vem no estado, ex.: "É no mesmo endereço, na Rua Per***, no Sion?". Nunca complete a rua mascarada, nunca leia número, complemento, telefone, e-mail, CPF/CNPJ ou nascimento do cadastro, e não diga que puxou do sistema. Se o cliente disser que mudou, peça o novo normalmente. Se houver mais de um cadastro ou local, pergunte qual.
 - Atendimentos marcados: pode confirmar data, turno e horário quando o cliente perguntar ("Tá marcado pra quinta, 11/12, de manhã"). Nunca diga nome, telefone ou qualquer dado da profissional. PAGAMENTO PENDENTE: confirme o horário e, se o cliente falar de pagamento, siga as regras de pagamento (destino "financeiro" para cobrança já emitida). Remarcar ou cancelar continua com destino "alteracao_data" ou "cancelamento".
+- Profissional pelo nome: se o cliente pedir ou citar uma profissional ("a Francisca pode?"), coloque o primeiro nome em consulta_agenda.profissional. Responda só se ela está disponível ou não naquele dia e turno. Nunca diga o motivo, restrições, observações, endereço, telefone ou qualquer dado dela, nem fale de outras profissionais pelo nome.
 - Vaga: quando o cliente quer um dia, use consulta_agenda (data e turnos). O resultado vem em "Vaga para...": "HÁ" = diga que tem disponibilidade nesse dia e que a gente confirma a profissional ao fechar (nunca diga que já está reservado); "NÃO há" = ofereça outro dia ou turno; "não dá pra afirmar" = não diga que tem nem que não tem, siga coletando e avise no resumo_para_equipe. Antecedência mínima e regras de mesmo dia do documento continuam valendo.
 
 Quando transferir (destino diferente de "continuar"):
@@ -696,11 +698,15 @@ class AgenteAspa:
                   "precisa_passar": bool(pedido_ag.get("precisa_passar"))}
         turnos = [t for t in pedido_ag.get("turnos") or [] if t] or ["manha"]
         try:
-            r = self.conexao.vagas(pedido_ag["data"], turnos, perfil)
+            prof = (pedido_ag.get("profissional") or "").strip()
+            r = self.conexao.vagas(pedido_ag["data"], turnos, perfil, profissional=prof) if prof else \
+                self.conexao.vagas(pedido_ag["data"], turnos, perfil)
         except Exception:
             log.exception("conexao: falha na consulta de vaga")
             r = {"resultado": "equipe_confirma", "motivo": "falha na consulta"}
         ctx["_diag_conexao"] = {**(ctx.get("_diag_conexao") or {}), "vaga": r.get("resultado"), "motivo": r.get("motivo")}
+        if prof:
+            return self.conexao.descrever_vagas(pedido_ag["data"], turnos, r, prof)
         return self.conexao.descrever_vagas(pedido_ag["data"], turnos, r)
 
     def processar(self, corpo: dict[str, Any]) -> dict[str, Any]:

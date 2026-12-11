@@ -52,6 +52,8 @@ class Rotina:
         self._consultas: list[float] = []
         self.falhas_login = 0
         self._ultimo_pedido = 0.0
+        self._dias_lidos: dict[str, tuple[float, dict]] = {}
+        self._semana_em = -1e9
         self.ultima_falha: datetime | None = None
 
     # ------------------------------------------------------------------ sessao
@@ -214,28 +216,40 @@ class Rotina:
         return resultado
 
     def _ler_dia(self, dia: str, resultado: dict) -> None:
+        lido = self._dias_lidos.get(dia)
+        if lido and time.monotonic() - lido[0] < 15 * 60 and not resultado.get("forcar"):
+            resultado.update(lido[1])  # lido ha menos de 15 min: nao incomoda o Conexao de novo
+            return
         inicio = self.agora()
         self.estado["rodando"] = f"teste: atendimentos de {dia}"
         try:
             d = datetime.fromisoformat(dia).date()
+            # grade semanal e folgas das profissionais: 1 consulta, no maximo a cada 6 h
+            if time.monotonic() - self._semana_em > 6 * 3600:
+                semana = s.dados(s._chamar(self.get, f"{s.API}/weekly_schedule"))
+                if semana:
+                    self.banco.atualizar_disponibilidade(semana, self.agora().date())
+                    self._semana_em = time.monotonic()
             linhas, turnos = s.coletar_agenda(self.get, d, 0, max_paginas=3)  # leve: no maximo 3 paginas por aba
             linhas = [l for l in linhas if l["data"] == d.isoformat()]
             self.banco.gravar_dia(linhas, turnos, d)
             profs = sorted({p.get("nome") or "?" for l in linhas for p in l["profissionais"]})
             cont = {"dia": dia, "atendimentos": len(linhas), "profissionais": len(profs)}
-            self.banco.registrar("teste_dia", inicio, True, contagens=cont)
+            self.banco.registrar("dia", inicio, True, contagens=cont)
             self.falhas_login = 0
             self.estado["login"] = "ok"
             resultado.update({**cont, "lista": [
-                {"turno": "/".join(l["turnos"]) or "-", "hora": l["hora"], "servico": l["servico"],
+                {"turno": "/".join(l["turnos"]) or "-", "hora": l["hora"], "duracao": l.get("duracao_h"),
+                 "servico": l["servico"],
                  "cliente": (l["cliente_nome"] or "?").split()[0],
                  "profissionais": [(p.get("nome") or "?").split()[0] for p in l["profissionais"]]}
                 for l in linhas]})
+            self._dias_lidos[dia] = (time.monotonic(), dict(resultado))
         except Exception as e:
             erro = f"{type(e).__name__}: {str(e)[:400]}"
             resultado["erro"] = erro
             try:
-                self.banco.registrar("teste_dia", inicio, False, erro)
+                self.banco.registrar("dia", inicio, False, erro)
             except Exception:
                 pass
             if type(e).__name__ == "LoginFalhou":

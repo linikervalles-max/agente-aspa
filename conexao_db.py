@@ -111,16 +111,18 @@ def dados_do_telefone(phone: str, cache_s: int = 300) -> dict | None:
             hoje = datetime.now(BRT).date()
             agendamentos = [
                 {"data": r[0], "hora": r[1], "turnos": r[2] or [], "aba": r[3], "servico": r[4],
-                 "endereco_id": r[5], "cliente_id": r[6]}
-                for r in con.execute("SELECT data, hora, turnos, aba, servico, endereco_id, cliente_id "
-                                     "FROM conexao_agenda WHERE %s = ANY(cliente_finais) AND data >= %s "
-                                     "ORDER BY data, hora LIMIT 6", (final, hoje)).fetchall()]
-            ultima = _ultima_agenda(con)
+                 "endereco_id": r[5], "cliente_id": r[6], "lido_em": r[7]}
+                for r in con.execute("SELECT a.data, a.hora, a.turnos, a.aba, a.servico, a.endereco_id, a.cliente_id, "
+                                     "COALESCE(d.lido_em, a.atualizado) FROM conexao_agenda a "
+                                     "LEFT JOIN conexao_dias d ON d.data = a.data "
+                                     "WHERE %s = ANY(a.cliente_finais) AND a.data >= %s "
+                                     "ORDER BY a.data, a.hora LIMIT 6", (final, hoje)).fetchall()]
+            ultima = min((a["lido_em"] for a in agendamentos if a["lido_em"]), default=None)
     except Exception:
         log.exception("conexao: falha ao ler as tabelas")
         return None
     saida = {"clientes": clientes, "agendamentos": agendamentos,
-             "agenda_em": ultima, "agenda_fresca": agenda_fresca(ultima)}
+             "agenda_em": ultima, "agenda_fresca": bool(agendamentos) and agenda_fresca(ultima)}
     _cache[final] = (agora, saida)
     return saida
 
@@ -198,9 +200,11 @@ def descrever(dados: dict) -> str:
                 txt += ", PAGAMENTO PENDENTE"
             linhas.append(txt)
         partes.append("Atendimentos marcados deste telefone: " + "; ".join(linhas) + ".")
-    elif clientes:
-        partes.append("Nenhum atendimento marcado para este telefone nos próximos 30 dias.")
-    if not dados.get("agenda_fresca"):
+    else:
+        # modo pontual: a agenda so e lida dia a dia, entao "nao achei" nao quer dizer "nao tem"
+        partes.append("Atendimentos marcados deste telefone: não consultados. Se o cliente perguntar de um "
+                      "atendimento marcado, não confirme nem negue: diga que confirma e use destino \"humano\".")
+    if ags and not dados.get("agenda_fresca"):
         em = dados.get("agenda_em")
         quando = f" (última atualização {em.astimezone(BRT):%d/%m %H:%M})" if em else ""
         partes.append("ATENÇÃO: a agenda está desatualizada" + quando +
@@ -240,8 +244,9 @@ def _nome_turno(n: Any) -> str:
 
 
 def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: list[dict],
-                   agenda: list[dict], mapa_turnos: dict[str, str]) -> dict:
-    """Puro (testavel). mapa_turnos: id -> nome. Devolve contagens, nunca nomes."""
+                   agenda: list[dict], mapa_turnos: dict[str, str], alvo: str = "") -> dict:
+    """Puro (testavel). mapa_turnos: id -> nome. Devolve contagens e, se o cliente citou uma
+    profissional (alvo = primeiro nome), so se ela esta livre ou nao: nunca o motivo nem dados dela."""
     pedidos = [_nome_turno(t) for t in turnos] or ["manha"]
     ids = {i for i, n in mapa_turnos.items() if _nome_turno(n) in pedidos}
     if len({_nome_turno(mapa_turnos[i]) for i in ids}) < len(set(pedidos)):
@@ -255,36 +260,73 @@ def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: li
                 if p.get("id") is not None:
                     ocupados.add(int(p["id"]))
     tipo = perfil.get("tipo") or ""
-    livres = a_conferir = 0
-    for p in profissionais:
-        if p.get("ativo") is False or int(p["id"]) in ocupados:
-            continue
+
+    def situacao(p: dict) -> str:
+        """livre | ocupada | nao_atende | folga | perfil | a_conferir (uso interno)."""
+        if p.get("ativo") is False:
+            return "inativa"
+        if int(p["id"]) in ocupados:
+            return "ocupada"
         grade = {str(x) for x in ((p.get("disponibilidade") or {}).get(chave_dia) or [])}
         if not ids <= grade:
-            continue
-        ausente = False
+            return "nao_atende"
         for au in p.get("ausencias") or []:
             ini, fim = au.get("inicio") or au.get("fim"), au.get("fim") or au.get("inicio")
             if ini and fim and ini <= dia.isoformat() <= fim and (au.get("turno") is None or str(au["turno"]) in ids):
-                ausente = True
-        if ausente:
-            continue
+                return "folga"
         if p.get("fumante") and perfil.get("aceita_fumante") is not True:
-            continue
+            return "perfil"
         if perfil.get("animais") and p.get("medo_animais"):
-            continue
+            return "perfil"
         if perfil.get("precisa_passar") and not any("passad" in _sem_acento(h) for h in p.get("habilidades") or []):
-            continue
+            return "perfil"
         pref = preferencia(p.get("preferencia"))
-        if not pref or (pref != "ambos" and tipo and pref != tipo):
-            if not pref:
-                a_conferir += 1  # sem preferencia no cadastro: equipe decide
-            continue
-        livres += 1
-    return {"livres": livres, "a_conferir": a_conferir}
+        if not pref:
+            return "a_conferir"  # sem preferencia no cadastro: equipe decide
+        if pref != "ambos" and tipo and pref != tipo:
+            return "perfil"
+        return "livre"
+
+    sit = [situacao(p) for p in profissionais]
+    saida = {"livres": sit.count("livre"), "a_conferir": sit.count("a_conferir")}
+    if alvo:
+        chave = _sem_acento(alvo).split()[0] if _sem_acento(alvo) else ""
+        achadas = [i for i, p in enumerate(profissionais)
+                   if p.get("ativo") is not False and _sem_acento(p.get("nome")).split()[:1] == [chave]]
+        if not achadas:
+            saida["alvo"] = "nao_encontrada"
+        elif len(achadas) > 1:
+            saida["alvo"] = "mais_de_uma"
+        else:
+            saida["alvo"] = sit[achadas[0]]
+    return saida
 
 
-def vagas(data_iso: str, turnos: list[str], perfil: dict) -> dict:
+def _dia_fresco(con, dia: date) -> bool:
+    r = con.execute("SELECT lido_em FROM conexao_dias WHERE data = %s", (dia,)).fetchone()
+    try:
+        limite = int(os.environ.get("AGENTE_DIA_MAX_MIN", "60"))
+    except ValueError:
+        limite = 60
+    return bool(r and r[0] and datetime.now(timezone.utc) - r[0] <= timedelta(minutes=limite))
+
+
+def ler_dia_no_leitor(dia: date, limite: float = 25.0) -> bool:
+    """Pede ao leitor que leia agora os atendimentos de um dia (1 a 3 consultas leves no Conexao)."""
+    base = os.environ.get("LEITOR_URL", "").rstrip("/")
+    token = os.environ.get("LEITOR_TOKEN", "")
+    if not base or not token:
+        return False
+    req = urllib.request.Request(f"{base}/dia?data={dia.isoformat()}", headers={"authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=limite) as r:
+            return bool(json.loads(r.read() or b"{}").get("ok"))
+    except Exception as e:
+        log.info("leitor: leitura do dia falhou (%s)", type(e).__name__)
+        return False
+
+
+def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = False, profissional: str = "") -> dict:
     """Resultado para o modelo: ha_vaga | sem_vaga | equipe_confirma, com o motivo."""
     try:
         dia = date.fromisoformat((data_iso or "")[:10])
@@ -301,12 +343,17 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict) -> dict:
         with _con() as con:
             if not _tem_tabelas(con):
                 return {"resultado": "equipe_confirma", "motivo": "sem dados"}
-            if not agenda_fresca(_ultima_agenda(con)):
-                return {"resultado": "equipe_confirma", "motivo": "agenda desatualizada"}
+            if not _dia_fresco(con, dia):
+                if _ja_pediu:
+                    return {"resultado": "equipe_confirma", "motivo": "agenda desse dia desatualizada"}
+                con.close()
+                if not ler_dia_no_leitor(dia):
+                    return {"resultado": "equipe_confirma", "motivo": "não consegui ler a agenda desse dia agora"}
+                return vagas(data_iso, turnos, perfil, _ja_pediu=True, profissional=profissional)
             profs = [{"id": r[0], "ativo": r[1], "preferencia": r[2], "fumante": r[3], "medo_animais": r[4],
-                      "habilidades": r[5] or [], "disponibilidade": r[6] or {}, "ausencias": r[7] or []}
+                      "habilidades": r[5] or [], "disponibilidade": r[6] or {}, "ausencias": r[7] or [], "nome": r[8]}
                      for r in con.execute("SELECT id, ativo, preferencia, fumante, medo_animais, habilidades, "
-                                          "disponibilidade, ausencias FROM conexao_profissionais").fetchall()]
+                                          "disponibilidade, ausencias, nome FROM conexao_profissionais").fetchall()]
             agenda = [{"turnos": r[0] or [], "profissionais": r[1] or []}
                       for r in con.execute("SELECT turnos, profissionais FROM conexao_agenda WHERE data = %s",
                                            (dia,)).fetchall()]
@@ -319,17 +366,37 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict) -> dict:
     if not mapa:
         # ainda nao vimos os nomes dos turnos em nenhum atendimento
         return {"resultado": "equipe_confirma", "motivo": "turnos ainda não conhecidos"}
-    r = calcular_vagas(dia, turnos, perfil, profs, agenda, mapa)
+    r = calcular_vagas(dia, turnos, perfil, profs, agenda, mapa, alvo=profissional)
     if r.get("motivo"):
         return {"resultado": "equipe_confirma", "motivo": r["motivo"]}
+    extra = {}
+    if profissional:
+        alvo = r.get("alvo")
+        extra["profissional"] = ("livre" if alvo == "livre" else "conferir" if alvo in ("a_conferir", "nao_encontrada", "mais_de_uma")
+                                 else "indisponivel")
     if r["livres"] >= max(1, int(perfil.get("profissionais") or 1)):
-        return {"resultado": "ha_vaga", "motivo": ""}
+        return {"resultado": "ha_vaga", "motivo": "", **extra}
     if r["a_conferir"]:
-        return {"resultado": "equipe_confirma", "motivo": "há profissionais com perfil a conferir"}
-    return {"resultado": "sem_vaga", "motivo": ""}
+        return {"resultado": "equipe_confirma", "motivo": "há profissionais com perfil a conferir", **extra}
+    return {"resultado": "sem_vaga", "motivo": "", **extra}
 
 
-def descrever_vagas(data_iso: str, turnos: list[str], r: dict) -> str:
+def descrever_vagas(data_iso: str, turnos: list[str], r: dict, profissional: str = "") -> str:
+    texto = _descrever_vagas(data_iso, turnos, r)
+    nome = (profissional or "").strip().split()[0].capitalize() if (profissional or "").strip() else ""
+    if nome and r.get("profissional") == "livre":
+        texto += (f" A profissional que o cliente citou ({nome}) ESTÁ livre nesse dia e turno: pode dizer que ela "
+                  "tem disponibilidade e que a gente confirma ao fechar.")
+    elif nome and r.get("profissional") == "indisponivel":
+        texto += (f" A profissional que o cliente citou ({nome}) NÃO está disponível nesse dia e turno. Diga só isso, "
+                  "sem motivo, e ofereça outra profissional (se houver vaga) ou outro dia em que ela possa.")
+    elif nome:
+        texto += (f" Sobre a {nome}: não dá pra confirmar agora; diga que a gente confirma se ela pode e avise no "
+                  "resumo_para_equipe.")
+    return texto
+
+
+def _descrever_vagas(data_iso: str, turnos: list[str], r: dict) -> str:
     try:
         quando = _data_br(data_iso) + " " + "+".join(turnos or ["manha"])
     except ValueError:
