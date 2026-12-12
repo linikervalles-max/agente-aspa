@@ -103,7 +103,7 @@ def _noticias(tipo: str, bairros_conhecidos: list[str], http=httpx) -> list[dict
     hoje = datetime.now(BRT).date()
     for q in BUSCAS[tipo]:
         r = http.get("https://news.google.com/rss/search", timeout=TEMPO_S,
-                     params={"q": q + " when:2d", "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"})
+                     params={"q": q + " when:5d", "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"})
         r.raise_for_status()
         for item in ET.fromstring(r.content).iter("item"):
             titulo = html.unescape(item.findtext("title") or "").strip()
@@ -115,7 +115,7 @@ def _noticias(tipo: str, bairros_conhecidos: list[str], http=httpx) -> list[dict
                 pub = parsedate_to_datetime(item.findtext("pubDate") or "").astimezone(BRT)
             except Exception:
                 pub = datetime.now(BRT)
-            if pub.date() < hoje - timedelta(days=2):
+            if pub.date() < hoje - timedelta(days=5):
                 continue
             n = _norm(texto)
             cidades = [c for c in IBGE if c in n or (c == "belo horizonte" and re.search(r"\bbh\b", n))]
@@ -123,8 +123,14 @@ def _noticias(tipo: str, bairros_conhecidos: list[str], http=httpx) -> list[dict
                 continue
             vistos.add(titulo)
             bairros = [b for b in bairros_conhecidos if len(b) > 3 and re.search(r"\b" + re.escape(_norm(b)) + r"\b", n)]
+            # data citada na noticia ("greve na segunda", "dia 14/12"), contada a partir da publicacao
+            citada = _data_do_pedido(titulo, pub.date())
+            de = citada or pub.date()
+            ate = citada or pub.date() + timedelta(days=2)
+            if ate < hoje:
+                continue
             out.append({"tipo": tipo, "titulo": titulo[:200], "cidades": cidades, "bairros": bairros[:30],
-                        "de": hoje.isoformat(), "ate": (hoje + timedelta(days=2)).isoformat(),
+                        "de": de.isoformat(), "ate": ate.isoformat(),
                         "fonte": "Google Notícias", "link": item.findtext("link") or ""})
     return out
 
@@ -220,10 +226,11 @@ def texto_para_o_modelo(evs: list[dict]) -> str:
     if not evs:
         return ""
     itens = "; ".join(f"{ROTULO[e['tipo']]} em {e['dia'][8:10]}/{e['dia'][5:7]} ({e['titulo']})" for e in evs[:3])
-    return ("RADAR DO DIA (fontes públicas, podem estar incompletas): " + itens + ". Se for falta de água ou luz no bairro "
-            "do cliente, ou chuva forte, comente UMA vez, leve e sem alarde, e pergunte se quer manter a data (ex.: \"Vi que "
-            "há previsão de falta de água no Carmo na segunda. Quer manter a data?\"). Greve: não comente com o cliente. "
-            "Nunca remarque, cancele nem prometa nada por causa disso: a equipe de relacionamento com o cliente decide.")
+    return ("RADAR DO DIA (fontes públicas, podem estar incompletas): " + itens + ". AVISE o cliente UMA vez, de forma "
+            "leve e sem alarde, e deixe ele decidir se segue com a data (ex.: \"Vi que há greve de ônibus marcada para "
+            "segunda. Pode haver atraso da profissional. Quer manter a data?\"; \"Vi que há previsão de falta de água no "
+            "Carmo na segunda. Quer manter a data?\"). Se ele mantiver, siga normalmente. Nunca remarque, cancele nem "
+            "prometa nada por conta própria.")
 
 
 def linhas_para_atendente(evs: list[dict]) -> list[str]:

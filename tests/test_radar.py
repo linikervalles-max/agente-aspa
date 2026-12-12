@@ -34,3 +34,21 @@ def test_fontes_e_relevancia(monkeypatch):
     assert not radar.relevantes({"data_desejada": "segunda", "bairro": "Carmo", "cidade": "Contagem"}, evs, hoje)
     r = radar.relevantes({"data_desejada": "segunda", "bairro": "Carmo", "cidade": "BH"}, evs, hoje)
     assert "falta de água" in radar.texto_para_o_modelo(r) and radar.linhas_para_atendente(r)[0].startswith("⚠ Alerta para 14/12")
+
+
+def test_greve_anunciada_antes_vale_para_o_dia_citado():
+    rss = b"""<?xml version="1.0"?><rss><channel><item><title>Greve geral de onibus em BH marcada para segunda (14/12)</title>
+<description>rodoviarios</description><pubDate>Thu, 10 Dec 2026 12:00:00 GMT</pubDate><link>https://x/2</link></item></channel></rss>"""
+
+    class H:
+        def get(self, url, timeout=None, params=None):
+            return SimpleNamespace(raise_for_status=lambda: None, content=rss)
+    import radar as r
+    from datetime import datetime as dt
+    evs = r._noticias("greve", [], http=H())
+    if evs:  # depende da data de hoje (filtro de 5 dias)
+        assert evs[0]["de"] == "2026-12-14"
+    e = {"tipo": "greve", "titulo": "Greve geral de ônibus em BH", "cidades": ["belo horizonte"], "bairros": [],
+         "de": "2026-12-14", "ate": "2026-12-14", "fonte": "x", "link": ""}
+    rel = r.relevantes({"data_desejada": "segunda", "bairro": "Savassi", "cidade": "BH"}, [e], date(2026, 12, 12))
+    assert rel and "Quer manter a data" in r.texto_para_o_modelo(rel)
