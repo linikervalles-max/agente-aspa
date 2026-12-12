@@ -30,6 +30,7 @@ import conexao_db
 import base_planilhas
 import cnpj as cnpj_mod
 import contrato_fluxo
+import expediente
 import feriados as feriados_mod
 import vista
 import fichas as fichas_mod
@@ -1017,6 +1018,13 @@ class AgenteAspa:
                 ctx["empresa_cnpj"] = r
         if "empresa_cnpj" in ctx:
             partes.append(cnpj_mod.texto_para_o_modelo(ctx["empresa_cnpj"]))
+        try:
+            ctx["_fora_expediente"] = (expediente.proximo_horario()
+                                       if os.environ.get("AGENTE_AVISO_EXPEDIENTE", "1") == "1" else None)
+        except Exception:
+            ctx["_fora_expediente"] = None
+        if ctx["_fora_expediente"]:
+            partes.append(expediente.texto_para_o_modelo(ctx["_fora_expediente"]))
         if self.feriados:
             try:
                 cidade = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or ""
@@ -1380,6 +1388,14 @@ class AgenteAspa:
             fichas = list(ctx.get("analises_foto") or [])
             fichas.append(decisao["analise_foto"].strip()[:600])
             ctx["analises_foto"] = fichas[-4:]
+        prox = ctx.pop("_fora_expediente", None)
+        if destino in DESTINOS and prox and not ctx.get("aviso_expediente"):
+            ja = " ".join(h["texto"] for h in ctx["historico"] if h.get("de") == "agente")
+            if not expediente.MENCIONOU.search(ja):
+                aviso = expediente.aviso(prox)
+                saida["messages"].append({"text": aviso})
+                ctx["historico"].append({"de": "agente", "texto": aviso})
+            ctx["aviso_expediente"] = True
         if destino in DESTINOS:
             ctx["resumo_para_equipe"] = decisao.get("resumo_para_equipe", "")
             ctx["transferido"] = destino

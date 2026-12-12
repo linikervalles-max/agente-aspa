@@ -13,3 +13,10 @@ def _sem_rede_publica(monkeypatch):
     import feriados
     monkeypatch.setattr(feriados, "_buscar", lambda ano: [])
     monkeypatch.setattr(cnpj, "_buscar", lambda c: {})
+
+
+@pytest.fixture(autouse=True)
+def _dentro_do_expediente(monkeypatch):
+    # os testes nao dependem do horario em que rodam; o aviso fora do expediente e testado a parte
+    import expediente
+    monkeypatch.setattr(expediente, "proximo_horario", lambda *a, **k: None)
