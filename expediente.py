@@ -60,8 +60,10 @@ def texto_para_o_modelo(prox: datetime | None, agora: datetime | None = None) ->
     return ("FORA DO HORÁRIO COMERCIAL agora (equipe atende de segunda a sexta, " + "%dh às %dh" % _horas() + "). Converse "
             "normalmente até o fim, sem interromper nem mencionar o horário no meio da conversa. SÓ no fechamento (quando o "
             "cliente confirma ou fica algo para a equipe confirmar), diga numa frase curta que, por ser fora do horário "
-            f"comercial, a equipe avalia e confirma {quando(prox, agora)}. Nunca dê a entender que já está confirmado.")
+            f"comercial, nossa equipe de relacionamento com o cliente avalia e se posiciona aqui neste mesmo chat {quando(prox, agora)}. "
+            "Diga sempre 'nossa equipe de relacionamento com o cliente', nunca só 'a equipe'. Nunca dê a entender que já está confirmado.")
 
 
 def aviso(prox: datetime, agora: datetime | None = None) -> str:
-    return f"Como estamos fora do horário comercial, a equipe avalia e confirma {quando(prox, agora)}, por aqui."
+    return (f"Como estamos fora do horário comercial, nossa equipe de relacionamento com o cliente avalia e se posiciona "
+            f"aqui neste mesmo chat {quando(prox, agora)}.")
