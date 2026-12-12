@@ -1198,14 +1198,18 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
     g = google_diag.testar()
     if not g:
         itens.append(("Google Maps", "desligado", "desligado (sem GOOGLE_MAPS_KEY)", ""))
-    for nome, r in (g.get("apis") or {}).items():
-        if r["status"] == "OK":
-            itens.append((f"Google: {nome}", "ok", "respondendo", ""))
+    apis = g.get("apis") or {}
+    if apis:
+        ruins = {n: r for n, r in apis.items() if r["status"] != "OK"}
+        if not ruins:
+            itens.append(("Google", "ok", f"{len(apis)} APIs respondendo (CEP, Street View, satélite, rotas)", ""))
         else:
-            itens.append((f"Google: {nome}", "erro",
-                          f"{html.escape(r['status'])}: <code>{html.escape(r['erro'] or '(sem mensagem)')}</code>"
+            det = "".join(f"<br><b>{html.escape(n)}</b>: {html.escape(r['status'])} <code>{html.escape(r['erro'][:160])}</code>"
+                          for n, r in ruins.items())
+            dicas = list(dict.fromkeys(r["dica"] for r in ruins.values() if r["dica"]))
+            itens.append(("Google", "erro", f"{len(apis) - len(ruins)} de {len(apis)} APIs ok{det}"
                           f"<br><small>teste às {_hora_brt(g['quando'])}</small>",
-                          html.escape(r["dica"] or "Confira se a API está ativada no MESMO projeto da chave e se as restrições da chave a incluem.")
+                          html.escape(" ".join(dicas) or "Confira se a API está ativada no MESMO projeto da chave e se as restrições da chave a incluem.")
                           + " Depois de mudar, espere uns 5 min e abra <a href='/status?testar=1'>/status?testar=1</a>."))
 
     itens += _status_integracoes_publicas()
