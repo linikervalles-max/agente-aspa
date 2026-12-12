@@ -168,7 +168,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "data": {"type": "string", "description": "AAAA-MM-DD, ou vazio"},
                 "turnos": {"type": "array", "items": {"type": "string", "enum": ["manha", "tarde", "noite"]},
                            "description": "Diária de 8h ou 6h = manha e tarde. 4h = o turno que o cliente quer. Cliente não disse o turno = lista vazia (consultamos manhã e tarde)."},
-                "precisa_passar": {"type": "boolean", "description": "true se o serviço inclui passar roupa"},
+                "precisa_passar": {"type": "boolean", "description": "true se a diária consultada é de PASSADORIA (serviço separado; limpeza e passadoria nunca na mesma diária)"},
                 "profissional": {"type": "string", "description": "Nome da profissional que o cliente pediu ou citou, como ele escreveu (com sobrenome, se disse; ex.: 'Francisca' ou 'Francisca Souza'); vazio se não citou. Se o cliente voltar a falar dela depois, repita o nome."},
             },
         },
