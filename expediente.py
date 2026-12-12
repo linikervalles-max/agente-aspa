@@ -57,12 +57,11 @@ def quando(prox: datetime, agora: datetime | None = None) -> str:
 def texto_para_o_modelo(prox: datetime | None, agora: datetime | None = None) -> str:
     if not prox:
         return ""
-    return ("FORA DO HORÁRIO COMERCIAL agora (equipe atende de segunda a sexta, " + "%dh às %dh" % _horas() + "). Continue o "
-            "atendimento normalmente, coletando tudo. Mas, UMA vez, quando o cliente pedir algo que depende da equipe "
-            "(confirmar agenda, orçamento, reclamação, cobrança, falar com alguém) ou ao encerrar, deixe claro, curto, que "
-            f"por ser fora do horário comercial a equipe avalia {quando(prox, agora)}. Nunca dê a entender que já está "
-            "confirmado ou resolvido.")
+    return ("FORA DO HORÁRIO COMERCIAL agora (equipe atende de segunda a sexta, " + "%dh às %dh" % _horas() + "). Converse "
+            "normalmente até o fim, sem interromper nem mencionar o horário no meio da conversa. SÓ no fechamento (quando o "
+            "cliente confirma ou fica algo para a equipe confirmar), diga numa frase curta que, por ser fora do horário "
+            f"comercial, a equipe avalia e confirma {quando(prox, agora)}. Nunca dê a entender que já está confirmado.")
 
 
 def aviso(prox: datetime, agora: datetime | None = None) -> str:
-    return f"Como estamos fora do horário comercial, a equipe avalia {quando(prox, agora)} e te responde por aqui."
+    return f"Como estamos fora do horário comercial, a equipe avalia e confirma {quando(prox, agora)}, por aqui."
