@@ -29,6 +29,7 @@ import asaas
 import conexao_db
 import base_planilhas
 import cnpj as cnpj_mod
+import contrato_fluxo
 import feriados as feriados_mod
 import vista
 import fichas as fichas_mod
@@ -419,6 +420,10 @@ ROTULOS_DESTINO = {"orcamento": "Orçamento / fechamento", "reclamacao": "Reclam
                    "sem_informacao": "Sem informação no contexto", "fora_area": "Fora da área"}
 
 
+def _norm_arquivo(nome: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", nome.lower()).strip("-") + ".docx"
+
+
 _URL_BASE = {"v": ""}  # endereco publico deste servidor, visto na ultima chamada do Aspa
 
 
@@ -803,7 +808,7 @@ class AgenteAspa:
                  verificar_area: Any | None = None, clima: Any | None = None, mapas: Any | None = None,
                  transcrever: Any | None = None, cobrancas: Any | None = None, conexao: Any | None = None,
                  fichas: Any | None = None, base: Any | None = None, cnpj: Any | None = None,
-                 feriados: Any | None = None):
+                 feriados: Any | None = None, contrato: dict[str, Any] | None = None):
         self.cliente = cliente or anthropic.Anthropic(timeout=TEMPO_MAXIMO_S, max_retries=1)
         self.verificar_area = verificar_area or verificar_cep
         if clima is None and os.environ.get("AGENTE_CLIMA", "1") == "1":
@@ -820,11 +825,62 @@ class AgenteAspa:
         self.fichas = fichas or fichas_mod
         self.base = base or base_planilhas
         self.cnpj = cnpj or cnpj_mod.consultar
+        self.contrato = contrato  # testes: {"modelos", "extrair", "criar_e_enviar"}
         self.feriados = feriados if feriados is not None else (
             feriados_mod.texto_para_o_modelo if feriados_mod.ligado() else None)
         self.documento = documento if documento is not None else carregar_documento_contexto()
         for m in _TELEFONE.finditer(self.documento):  # telefones da empresa e das unidades nao sao mascarados
             _TELEFONES_DA_EMPRESA.add(_so_digitos(m.group(0))[-8:])
+
+    def _contrato(self, ctx: dict[str, Any], texto: str, phone: str, publico: str) -> dict[str, Any] | None:
+        """Fluxo do contrato pelo WhatsApp (contrato_fluxo). None = segue o agente normal."""
+        if not contrato_fluxo.ligado():
+            return None
+        c = ctx.get("contrato") or {}
+        ultima = next((h.get("texto", "") for h in reversed(ctx.get("historico") or []) if h.get("de") == "agente"), "")
+        if c.get("etapa") in (None, "enviado", "cancelado", "falhou") and not contrato_fluxo.disparou(ultima, texto):
+            return None
+        try:
+            import clicksign
+            import contratos
+            dep = self.contrato or {}
+            modelos = dep.get("modelos")
+            if modelos is None:
+                modelos = clicksign.modelos(extras=contratos.modelos_salvos()) if clicksign.ligado() else {}
+
+            def criar_e_enviar(nome_modelo: str, valores: dict, sig: dict, tel: str) -> dict:
+                via = "whatsapp" if contrato_fluxo.por_whatsapp() else "email"
+                r = clicksign.criar_envelope(f"{nome_modelo} - {sig['nome']}", modelos[nome_modelo]["key"], valores,
+                                             [{"nome": sig["nome"], "email": sig.get("email", ""), "telefone": tel[-11:],
+                                               "via": via}], _norm_arquivo(nome_modelo))
+                clicksign.enviar(r["envelope_id"])
+                try:
+                    contratos.gravar(nome_modelo, publico, sig["nome"], r["envelope_id"], "running")
+                except Exception:
+                    log.exception("contrato: nao gravei no banco")
+                return r
+
+            passo = contrato_fluxo.passo(ctx, texto, phone, publico, modelos,
+                                         dep.get("extrair") or contrato_fluxo.extrator_padrao(),
+                                         dep.get("criar_e_enviar") or criar_e_enviar, ultima)
+        except Exception:
+            log.exception("contrato: falha no fluxo")
+            return None
+        if not passo:
+            return None
+        ctx["historico"].append({"de": "cliente", "texto": ctx.get("_ultimo_cliente") or texto})
+        for m in passo["mensagens"]:
+            ctx["historico"].append({"de": "agente", "texto": m})
+        ctx["_novas"] = ctx["historico"][-(1 + len(passo["mensagens"])):]
+        saida: dict[str, Any] = {"context": ctx, "messages": [{"text": m} for m in passo["mensagens"]]}
+        if passo.get("fim"):
+            destino = "orcamento"
+            ctx["resumo_para_equipe"] = passo.get("resumo", "")
+            ctx["transferido"] = destino
+            saida["variable"] = destino
+            ctx["quadro_para_equipe"] = quadro_resumo(ctx, destino, phone)
+            saida["summary"] = ctx["quadro_para_equipe"]
+        return saida
 
     def _extras_publicos(self, ctx: dict[str, Any]) -> str:
         """CNPJ informado (Receita, via BrasilAPI) e feriados da cidade. Falha = segue sem eles."""
@@ -1049,6 +1105,17 @@ class AgenteAspa:
         if corpo.get("_url_base"):
             _URL_BASE["v"] = corpo["_url_base"]
         extras_cx = self._extras_publicos(ctx)
+        publico = corpo.get("_publico") or "cliente"
+        resp_contrato = self._contrato(ctx, message.get("text") or "", phone, publico)
+        if resp_contrato:
+            return resp_contrato
+        if contrato_fluxo.ligado() and contrato_fluxo.nome_do_modelo(publico):
+            extras_cx = (extras_cx + "\n" if extras_cx else "") + (
+                "CONTRATO PELA CLICKSIGN ligado: quando " + ("a profissional" if publico == "prestadora" else "o cliente")
+                + " aceitar um serviço que precisa de contrato (recorrente, mensal, empresa, terceirização, posto fixo), "
+                "em vez de transferir pergunte de forma natural se podemos enviar o contrato para assinatura "
+                "(ex.: \"Podemos te enviar o contrato para assinatura?\"), com destino \"continuar\". "
+                "Se a resposta for sim, o sistema mostra os dados e envia. Diária avulsa não tem contrato.")
         cep = achar_cep(message.get("text") or "")
         area_velha = (ctx.get("area") or {}).get("v") != AREA_VERSAO
         if not cep and ctx.get("area", {}).get("cep") and area_velha:
@@ -1183,6 +1250,7 @@ class AgenteAspa:
             decisao["resumo_para_equipe"] = decisao.get("resumo_para_equipe") or (
                 "O agente prometeu verificar e retornar ao cliente. Ler a conversa e responder.")
         if (destino == "continuar" and (ctx["pedido"].get("servico") or "")
+                and not contrato_fluxo.PERGUNTA_CONTRATO.search(" ".join(textos))
                 and DESFECHO_FAVORAVEL.search(ctx.get("_ultimo_cliente") or "")):
             destino = "orcamento"
             decisao["resumo_para_equipe"] = (decisao.get("resumo_para_equipe") or "") + " Cliente topou fechar: finalizar o agendamento."
