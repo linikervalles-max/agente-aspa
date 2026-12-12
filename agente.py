@@ -178,6 +178,8 @@ ESQUEMA_DECISAO: dict[str, Any] = {
             "required": [
                 "nome", "unidade", "servico", "tipo_espaco", "bairro", "cidade",
                 "tamanho", "data_desejada", "empresa", "fotos_recebidas", "endereco", "turno", "profissional",
+                "horas", "horario_chegada", "almoco", "forma_pagamento", "ponto_referencia", "prioridades",
+                "perfil_estilo", "perfil_profissional",
             ],
             "properties": {
                 "nome": {"type": "string"},
@@ -193,6 +195,14 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "endereco": {"type": "string", "description": "Endereço completo: rua, número, complemento, bairro, cidade e CEP"},
                 "turno": {"type": "string", "description": "manhã, tarde ou integral, se o cliente disse"},
                 "profissional": {"type": "string", "description": "Primeiro nome da profissional que o cliente pediu, se pediu"},
+                "horas": {"type": "string", "description": "Horas da diária combinadas (ex.: '6h'), se o cliente confirmou"},
+                "horario_chegada": {"type": "string", "description": "Horário em que a profissional deve chegar, se o cliente disse"},
+                "almoco": {"type": "string", "description": "Almoço da profissional: 'cliente oferece' ou 'profissional leva' (ou o que o cliente disse)"},
+                "forma_pagamento": {"type": "string", "description": "Pix, boleto, cartão... se o cliente disse"},
+                "ponto_referencia": {"type": "string", "description": "Ponto de referência do endereço, se o cliente disse"},
+                "prioridades": {"type": "string", "description": "Prioridades da limpeza que o cliente deu (ex.: 'banheiros; armários da cozinha por dentro e por fora')"},
+                "perfil_estilo": {"type": "string", "enum": ["", "ágil", "detalhista"], "description": "Estilo de profissional que o cliente prefere. Ágil e detalhista se excluem: vale o último que o cliente disse"},
+                "perfil_profissional": {"type": "string", "description": "Outras preferências sobre a profissional, do que gosta e do que NÃO gosta (ex.: 'não fumante; conversa pouco; não gosta de quem chega atrasada'). Profissional só pelo primeiro nome"},
             },
         },
     },
@@ -353,7 +363,78 @@ def _nome_conhecido(ctx: dict[str, Any]) -> str:
             or ((ctx.get("anterior") or {}).get("pedido") or {}).get("nome") or "").strip()
 
 
-CAMPOS_CONHECIDOS = ("endereco", "bairro", "cidade", "tipo_espaco", "tamanho", "empresa")
+CAMPOS_CONHECIDOS = ("endereco", "bairro", "cidade", "tipo_espaco", "tamanho", "empresa", "ponto_referencia",
+                     "horas", "horario_chegada", "almoco", "forma_pagamento", "prioridades", "perfil_estilo",
+                     "perfil_profissional")
+# checklist obrigatorio do cliente RECORRENTE (De 12/12): tudo respondido nesta conversa, aos poucos ou em bloco
+CHECKLIST_RECORRENTE = (("endereco", "endereço atual"), ("horas", "horas contratadas"),
+                        ("horario_chegada", "horário de chegada da profissional"), ("almoco", "almoço da profissional"),
+                        ("forma_pagamento", "forma de pagamento"), ("ponto_referencia", "ponto de referência"),
+                        ("prioridades", "prioridades da limpeza"),
+                        ("perfil", "perfil de profissional que gosta ou não gosta"))
+
+
+def e_recorrente(ctx: dict[str, Any]) -> bool:
+    """Cliente que ja foi atendido antes (nao e o primeiro atendimento)."""
+    if ctx.get("recorrente"):
+        return True
+    c = ctx.get("conhecidos") or {}
+    cad = (ctx.get("base") or {}).get("cadastro") or {}
+    ficha = ctx.get("ficha") or {}
+    return bool(c.get("pedidos_anteriores") or cad.get("ultimo_atendimento") or ctx.get("_historico_atendimentos")
+                or ficha.get("servicos"))
+
+
+def _guardar_do_cadastro(ctx: dict[str, Any], dados: dict | None) -> None:
+    """Do cadastro do Conexao: se ja foi atendido, profissional mais frequente, fumante/animais (para o perfil)."""
+    cli = ((dados or {}).get("clientes") or [None])[0]
+    if not cli:
+        return
+    h = cli.get("historico") or {}
+    if h.get("atendimentos"):
+        ctx["_historico_atendimentos"] = h["atendimentos"]
+        ctx["recorrente"] = True
+    if h.get("profissional"):
+        ctx["_profissional_frequente"] = str(h["profissional"]).split()[0]
+    ctx["_cadastro_conexao"] = {k: cli.get(k) for k in ("aceita_fumante", "animais") if cli.get(k) is not None}
+
+
+def faltando_recorrente(pedido: dict[str, Any]) -> list[str]:
+    falta = []
+    for campo, rotulo in CHECKLIST_RECORRENTE:
+        v = (pedido.get("perfil_estilo") or pedido.get("perfil_profissional")) if campo == "perfil" else pedido.get(campo)
+        if not str(v or "").strip():
+            falta.append(rotulo)
+    return falta
+
+
+def perfil_preferido(ctx: dict[str, Any]) -> str:
+    """Perfil de profissional que o cliente prefere: o que ele disse + elogios/historico + cadastro."""
+    p = {**(ctx.get("conhecidos") or {}), **{k: v for k, v in (ctx.get("pedido") or {}).items() if v}}
+    partes = []
+    if p.get("perfil_estilo"):
+        partes.append(p["perfil_estilo"])
+    if p.get("perfil_profissional"):
+        partes.append(p["perfil_profissional"])
+    cad = (ctx.get("base") or {}).get("cadastro") or {}
+    cx = ctx.get("_cadastro_conexao") or {}
+    if cx.get("aceita_fumante") is False and "fumante" not in " ".join(partes).lower():
+        partes.append("não fumante (cadastro)")
+    if cad.get("animais") or cx.get("animais"):
+        partes.append(f"sem medo de animais (tem: {cad.get('animais') or cx.get('animais')})")
+    favoritas = []
+    for n in ((ctx.get("base") or {}).get("profissionais_elogiadas") or []) + [
+            ctx.get("_profissional_frequente"), (ctx.get("ficha") or {}).get("profissional_preferida")] + [
+            x.get("profissional") for x in reversed(p.get("pedidos_anteriores") or [])]:
+        n = (n or "").split()[0] if n else ""
+        if n and n not in favoritas:
+            favoritas.append(n)
+    evitar = (ctx.get("base") or {}).get("profissionais_a_evitar") or []
+    favoritas = [f for f in favoritas if f not in evitar]
+    txt = "; ".join(partes)
+    if favoritas:
+        txt += ("; " if txt else "") + "favoritas: " + ", ".join(favoritas[:3])
+    return txt
 CAMPOS_PREFERENCIA = ("servico", "turno", "data_desejada", "profissional")
 
 
@@ -446,6 +527,16 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
         add("Área", f"{a.get('resultado')} {a.get('unidade', '')}".strip()
             + (f" · {a['distancia_da_nossa_area_km']} km da nossa área" if a.get("distancia_da_nossa_area_km") else ""))
     add("Fotos recebidas", p.get("fotos_recebidas"))
+    add("Horas", p.get("horas"))
+    add("Chegada da profissional", p.get("horario_chegada"))
+    add("Almoço", p.get("almoco"))
+    add("Pagamento", p.get("forma_pagamento"))
+    add("Ponto de referência", p.get("ponto_referencia"))
+    add("Prioridades", p.get("prioridades"))
+    add("Perfil de profissional preferido", perfil_preferido(ctx))
+    if e_recorrente(ctx):
+        falta = faltando_recorrente(p)
+        add("Checklist de cliente recorrente", ("FALTOU: " + "; ".join(falta)) if falta else "completo")
     if ctx.get("empresa_cnpj"):
         e = ctx["empresa_cnpj"]
         add("Empresa (Receita)", " · ".join(x for x in (e.get("razao_social"), e.get("atividade"), e.get("situacao"),
@@ -542,6 +633,23 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
               "Pergunte só o que mudou ou o que não dá para sugerir. Quando precisar "
               "do endereço, só confirme de forma PARCIAL, ex.: \"É no mesmo endereço, na Rua Pern***, no Savassi?\". "
               "Se o cliente disser que mudou, peça o novo. Copie para o pedido o que ele confirmar.")
+    perfil = perfil_preferido(ctx)
+    if perfil:
+        estado += ("\nPERFIL DE PROFISSIONAL QUE ESTE CLIENTE PREFERE: " + perfil + ". Use para SUGERIR profissional "
+                   "compatível (só primeiro nome, só com agenda livre) e não pergunte de novo o que já está aqui; confirme se "
+                   "mudou. Nunca descreva o perfil das profissionais ao cliente.")
+    if e_recorrente(ctx):
+        falta = faltando_recorrente(ctx.get("pedido") or {})
+        ja = {k: v for k, v in (ctx.get("conhecidos") or {}).items()
+              if k in dict(CHECKLIST_RECORRENTE) or k in ("perfil_estilo", "perfil_profissional")}
+        estado += ("\nCLIENTE RECORRENTE (já foi atendido): antes de fechar, estes itens precisam estar respondidos. NADA de "
+                   "bloco ou lista de perguntas: deixe a conversa fluir, vá vendo o que o cliente já respondeu e pergunte "
+                   "só o que faltar, UMA coisa por vez, no momento natural: endereço atual (confirme pela metade), horas contratadas, "
+                   "horário de chegada da profissional, se ela deve levar almoço, forma de pagamento, ponto de referência, "
+                   "prioridades da limpeza e perfil de profissional que gosta ou não gosta (ágil OU detalhista, nunca os dois). "
+                   + ("Ainda falta: " + "; ".join(falta) + ". " if falta else "Checklist completo. ")
+                   + ("Da última vez (CONFIRME em vez de perguntar do zero): " + json.dumps(ja, ensure_ascii=False, sort_keys=True)
+                      if ja else ""))
     if ctx.get("base"):
         estado += ("\nCADASTRO DA PLANILHA DO SISTEMA (exportação do Conexão; o cadastro ao vivo, se houver, vale mais): "
                    + json.dumps(ctx["base"], ensure_ascii=False, sort_keys=True)
@@ -1155,6 +1263,7 @@ class AgenteAspa:
             if extras_cx:
                 tempo = ("" if not tempo else tempo + "\n") + extras_cx
             dados_cx, texto_cx = self._dados_conexao(ctx, phone, corpo.get("_publico") == "prestadora")
+            _guardar_do_cadastro(ctx, dados_cx)
             decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo, conexao=texto_cx))
             consulta = decisao.get("consulta_mapa") or {}
             if consulta.get("tipo") and self.mapas:
