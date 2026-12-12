@@ -63,39 +63,59 @@ def campos_do_docx(conteudo: bytes) -> list[str]:
     return vistos
 
 
-def _modelos_da_conta(http=None) -> dict[str, dict]:
-    """Modelos cadastrados na Clicksign, com os campos lidos do arquivo. Guarda 10 min."""
-    if _CACHE_MODELOS.get("t", 0) > time.time() - 600:
+DIAG: dict[str, Any] = {}  # ultimo resultado da listagem, para o painel mostrar o motivo
+
+
+def _campos_do_modelo(t: dict, http=None) -> list[str]:
+    url = ((t.get("links") or {}).get("files") or {}).get("original")
+    if not url:
+        return []
+    try:
+        return campos_do_docx((http or httpx).get(url, timeout=TEMPO_S).content)
+    except Exception:
+        log.warning("clicksign: nao li o arquivo do modelo")
+        return []
+
+
+def _modelos_da_conta(http=None, recarregar: bool = False) -> dict[str, dict]:
+    """Modelos cadastrados na Clicksign (GET /templates), com os campos lidos do arquivo. Guarda 10 min
+    (lista vazia ou erro nao ficam guardados)."""
+    if not recarregar and _CACHE_MODELOS.get("t", 0) > time.time() - 600:
         return _CACHE_MODELOS["m"]
     out: dict[str, dict] = {}
     try:
-        for t in (_req("GET", "/templates", None, http).get("data") or [])[:50]:
+        corpo = _req("GET", "/templates", None, http)
+        itens = (corpo.get("data") or [])[:50]
+        for t in itens:
             nome = re.sub(r"\.docx?$", "", str((t.get("attributes") or {}).get("name") or t.get("id")))
-            campos: list[str] = []
-            url = ((t.get("links") or {}).get("files") or {}).get("original")
-            if url:
-                try:
-                    campos = campos_do_docx((http or httpx).get(url, timeout=TEMPO_S).content)
-                except Exception:
-                    log.warning("clicksign: nao li o arquivo do modelo %s", nome)
-            out[nome] = {"key": t.get("id"), "campos": campos}
+            out[nome] = {"key": t.get("id"), "campos": _campos_do_modelo(t, http)}
+        DIAG.update(erro="", encontrados=len(itens), quando=time.time())
     except Exception as e:  # noqa: BLE001
         log.warning("clicksign: nao listei os modelos: %s", e)
+        DIAG.update(erro=str(e)[:300], encontrados=None, quando=time.time())
         return _CACHE_MODELOS.get("m") or {}
-    _CACHE_MODELOS.update(t=time.time(), m=out)
+    if out:
+        _CACHE_MODELOS.update(t=time.time(), m=out)
     return out
 
 
-def modelos(http=None) -> dict[str, dict]:
-    """Modelos da conta + os de CLICKSIGN_MODELOS (que tem prioridade, se existir)."""
+def modelo_pela_chave(chave: str, http=None) -> dict[str, Any]:
+    """Confere a chave na Clicksign (GET /templates/{chave}) e le os campos. Erro vira ErroClicksign."""
+    t = (_req("GET", f"/templates/{chave.strip().lower()}", None, http).get("data") or {})
+    nome = re.sub(r"\.docx?$", "", str((t.get("attributes") or {}).get("name") or ""))
+    return {"key": t.get("id") or chave.strip().lower(), "nome": nome, "campos": _campos_do_modelo(t, http)}
+
+
+def modelos(http=None, recarregar: bool = False, extras: dict[str, dict] | None = None) -> dict[str, dict]:
+    """Modelos da conta + os adicionados pela chave no painel (extras) + CLICKSIGN_MODELOS (prioridade)."""
     fixos: dict[str, dict] = {}
     try:
         m = json.loads(os.environ.get("CLICKSIGN_MODELOS", "") or "{}")
         fixos = {str(k): v for k, v in m.items() if isinstance(v, dict) and v.get("key")}
     except ValueError:
         log.warning("CLICKSIGN_MODELOS nao e um JSON valido")
-    conta = _modelos_da_conta(http) if ligado() else {}
-    return {**conta, **fixos}
+    conta = _modelos_da_conta(http, recarregar) if ligado() else {}
+    return {**conta, **(extras or {}), **fixos}
 
 
 def _req(metodo: str, caminho: str, corpo: dict | None = None, http=None) -> dict:
@@ -122,7 +142,7 @@ def criar_envelope(nome: str, modelo_key: str, dados: dict[str, str], signatario
     env_id = env["data"]["id"]
     doc = _req("POST", f"/envelopes/{env_id}/documents", {"data": {"type": "documents", "attributes": {
         "filename": arquivo if arquivo.endswith((".doc", ".docx")) else arquivo + ".docx",
-        "template": {"key": modelo_key, "data": dados}}}}, http)
+        "template": {"key": modelo_key.strip().lower(), "data": dados}}}}, http)
     doc_id = doc["data"]["id"]
     for s in signatarios:
         via = s.get("via") or ("whatsapp" if s.get("telefone") else "email")

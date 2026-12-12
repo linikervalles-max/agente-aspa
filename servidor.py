@@ -799,17 +799,28 @@ def pos_servico_csv(request: Request):
 
 # ---------------------------------------------------------------- contratos e propostas (Clicksign)
 @app.get("/contratos", response_class=HTMLResponse)
-def contratos_painel(request: Request, modelo: str = "", ok: str = "") -> HTMLResponse:
+def contratos_painel(request: Request, modelo: str = "", ok: str = "", recarregar: str = "") -> HTMLResponse:
     """A equipe preenche o modelo e cria o envelope (rascunho); outro clique envia para assinatura."""
     _checar_painel(request)
     if not clicksign.ligado():
         return _pagina("Contratos e propostas", "<p>Desligado: falta CLICKSIGN_TOKEN no Railway.</p>")
-    ms = clicksign.modelos()
+    ms = clicksign.modelos(recarregar=bool(recarregar), extras=contratos.modelos_salvos())
     aviso = f"<p style='background:#e5f4e4;padding:8px'>{html.escape(ok)}</p>" if ok else ""
     amb = "produção" if "app." in clicksign.base() else "sandbox (teste)"
+    d = clicksign.DIAG
+    diag = ("<p><small>Lista automática da Clicksign: "
+            + (f"<b style='color:#b00'>falhou</b> ({html.escape(d['erro'])})" if d.get("erro")
+               else f"{d.get('encontrados', 0)} modelo(s) encontrados pela API")
+            + " · <a href='/contratos?recarregar=1'>recarregar</a></small></p>")
+    adicionar = ("<details" + ("" if ms else " open") + "><summary>Adicionar modelo pela chave</summary>"
+                 "<form method=post action='/contratos'><p><small>Na Clicksign: Automação &gt; Modelos, copie a CHAVE do modelo. "
+                 "Os campos são lidos do modelo; se não forem, escreva-os separados por vírgula (ex.: razao_social, cnpj, valor).</small></p>"
+                 "<input name=nome_modelo placeholder='Nome (ex.: Proposta empresa)'> "
+                 "<input name=chave_modelo placeholder='Chave' style='width:22em'><br>"
+                 "<input name=campos_modelo placeholder='Campos (opcional)' style='width:100%;margin-top:6px'><br>"
+                 "<button name=acao value=modelo style='margin-top:6px'>Adicionar modelo</button></form></details>")
     if not ms:
-        return _pagina("Contratos e propostas", aviso + f"<p>Ambiente: {amb}. Nenhum modelo encontrado na Clicksign. Cadastre os modelos .docx lá "
-                      "(com os campos escritos como {{nome_do_campo}}) e recarregue esta página.</p>")
+        return _pagina("Contratos e propostas", aviso + f"<p>Ambiente: {amb}. Nenhum modelo ainda.</p>" + diag + adicionar)
     escolha = " · ".join((f"<b>{html.escape(n)}</b>" if n == modelo else
                           f"<a href='/contratos?modelo={html.escape(n)}'>{html.escape(n)}</a>") for n in ms)
     form = ""
@@ -842,7 +853,8 @@ def contratos_painel(request: Request, modelo: str = "", ok: str = "") -> HTMLRe
         + "</td></tr>" for c in lista)
     tabela = ("<h3>Envelopes</h3><table><tr><th>Criado</th><th>Modelo</th><th>Signatário</th><th>Situação</th><th></th></tr>"
               + (linhas or "<tr><td colspan=5>Nenhum ainda.</td></tr>") + "</table>")
-    return _pagina("Contratos e propostas", aviso + f"<p>Ambiente: <b>{amb}</b>. Modelo: {escolha}</p>" + form + tabela)
+    return _pagina("Contratos e propostas", aviso + f"<p>Ambiente: <b>{amb}</b>. Modelo: {escolha}</p>" + form + tabela
+                   + diag + adicionar)
 
 
 @app.post("/contratos")
@@ -853,8 +865,24 @@ async def contratos_acao(request: Request):
     form = {k: v[0] for k, v in parse_qs((await request.body()).decode()).items()}
     acao, msg = form.get("acao"), ""
     try:
+        if acao == "modelo":
+            nome_m = (form.get("nome_modelo") or "").strip()
+            chave_m = (form.get("chave_modelo") or "").strip()
+            if not nome_m or len(chave_m) < 30:
+                raise clicksign.ErroClicksign("informe o nome e a chave completa do modelo")
+            campos = [c.strip().strip("{} ") for c in (form.get("campos_modelo") or "").split(",") if c.strip()]
+            achado = ""
+            try:
+                m = await run_in_threadpool(clicksign.modelo_pela_chave, chave_m)
+                campos = campos or m["campos"]
+                achado = " Conferido na Clicksign."
+            except Exception as e:  # noqa: BLE001
+                achado = f" Atenção: a Clicksign não confirmou a chave ({e})."
+            await run_in_threadpool(contratos.salvar_modelo, nome_m, chave_m.lower(), campos)
+            msg = f"Modelo {nome_m} adicionado com {len(campos)} campo(s).{achado}"
+            return RedirectResponse(f"/contratos?modelo={quote(nome_m)}&ok={quote(msg)}", status_code=303)
         if acao == "rascunho":
-            ms = clicksign.modelos()
+            ms = clicksign.modelos(extras=contratos.modelos_salvos())
             modelo = form.get("modelo", "")
             if modelo not in ms:
                 raise clicksign.ErroClicksign("modelo desconhecido")
@@ -1149,7 +1177,7 @@ def _status_integracoes_publicas() -> list[tuple]:
                 "ligada (BrasilAPI, sem chave)" if cnpj.ligado() else "desligada", ""))
     if clicksign.ligado():
         amb = "produção" if "app." in clicksign.base() else "sandbox"
-        n = len(clicksign.modelos())
+        n = len(clicksign.modelos(extras=contratos.modelos_salvos()))
         out.append(("Clicksign", "ok" if n else "atencao", f"ligada ({amb}), {n} modelo(s)",
                     "" if n else "Cadastrar os modelos .docx na Clicksign (campos como {{nome_do_campo}})."))
     else:
