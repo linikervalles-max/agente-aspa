@@ -230,7 +230,7 @@ def geocodificar_google(cep: str, rua: str, bairro: str, cidade: str, uf: str) -
         log.warning("CEP %s: Google Maps fora do ar", cep)
         return None
     if dados.get("status") != "OK" or not dados.get("results"):
-        log.warning("CEP %s: Google Maps respondeu %s", cep, dados.get("status"))
+        log.warning("CEP %s: Google Maps respondeu %s: %s", cep, dados.get("status"), dados.get("error_message", ""))
         return None
     loc = dados["results"][0]["geometry"]["location"]
     return (float(loc["lng"]), float(loc["lat"]))

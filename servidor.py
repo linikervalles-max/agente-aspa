@@ -42,6 +42,7 @@ import contratos
 import registro
 import transcricao
 import vista
+import google_diag
 from fastapi.concurrency import run_in_threadpool
 
 from area import achar_cep, verificar_cep
@@ -377,7 +378,18 @@ def arte(nome: str):
 def diagnostico() -> dict:
     return {"modo": MODO, "token_configurado": bool(TOKEN), "asaas": asaas.diagnostico(),
             **transcricao.situacao(), "ultimo_audio": dict(transcricao.ULTIMO) or "nenhum áudio desde o último deploy",
-            "historicos_recebidos": list(_HISTORICOS), "historicos_no_banco": _historicos_no_banco(), "ultimas_chamadas": list(_ULTIMAS)}
+            "historicos_recebidos": list(_HISTORICOS), "historicos_no_banco": _historicos_no_banco(), "ultimas_chamadas": list(_ULTIMAS),
+            "google": _google_diag_json()}
+
+
+def _google_diag_json() -> dict:
+    try:
+        g = google_diag.testar()
+    except Exception as e:  # noqa: BLE001
+        return {"falha": type(e).__name__}
+    if not g:
+        return {"chave": "ausente (GOOGLE_MAPS_KEY)"}
+    return {"teste_em": _hora_brt(g["quando"]), **g["apis"]}
 
 
 @app.get("/teste-asaas")
@@ -1174,7 +1186,7 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
             faz = "As consultas de CEP estão fora agora; o agente pede rua e bairro ao cliente. Se persistir, me avise."
         elif os.environ.get("GOOGLE_MAPS_KEY") and fonte != "google":
             cor, sit = "atencao", f"CEP ok (bairro {html.escape(v['bairro'])}), mas o ponto no mapa veio de: {html.escape(str(fonte))}"
-            faz = "A chave do Google não localizou: ativar a Geocoding API e o faturamento no Google Cloud."
+            faz = "A chave do Google não localizou o CEP: veja a linha 'Google: Geocoding API' abaixo, com o erro exato."
         else:
             cor, sit, faz = "ok", f"CEP de teste ok (bairro {html.escape(v['bairro'])}); ponto no mapa: {html.escape(str(fonte))}", ""
         itens.append(("Consulta de CEP", cor, sit + f"<br><small>teste às {_hora_brt(_CEP_TESTE[0])}</small>", faz))
@@ -1183,8 +1195,18 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
 
     itens.append(("Clima", "ok" if os.environ.get("AGENTE_CLIMA", "1") == "1" else "desligado",
                   "ligado (Open-Meteo, sem chave)" if os.environ.get("AGENTE_CLIMA", "1") == "1" else "desligado", ""))
-    itens.append(("Google Maps", "ok" if os.environ.get("GOOGLE_MAPS_KEY") else "desligado",
-                  "ligado" if os.environ.get("GOOGLE_MAPS_KEY") else "desligado (por escolha)", ""))
+    g = google_diag.testar()
+    if not g:
+        itens.append(("Google Maps", "desligado", "desligado (sem GOOGLE_MAPS_KEY)", ""))
+    for nome, r in (g.get("apis") or {}).items():
+        if r["status"] == "OK":
+            itens.append((f"Google: {nome}", "ok", "respondendo", ""))
+        else:
+            itens.append((f"Google: {nome}", "erro",
+                          f"{html.escape(r['status'])}: <code>{html.escape(r['erro'] or '(sem mensagem)')}</code>"
+                          f"<br><small>teste às {_hora_brt(g['quando'])}</small>",
+                          html.escape(r["dica"] or "Confira se a API está ativada no MESMO projeto da chave e se as restrições da chave a incluem.")
+                          + " Depois de mudar, espere uns 5 min e abra <a href='/status?testar=1'>/status?testar=1</a>."))
 
     itens += _status_integracoes_publicas()
     itens.append(_status_conexao())
@@ -1218,7 +1240,7 @@ def _status_integracoes_publicas() -> list[tuple]:
     if not vista.ligado():
         out.append(("Vista do local", "desligado", "desligada (sem GOOGLE_MAPS_KEY ou AGENTE_VISTA=0)", ""))
         return out
-    if time.time() - _VISTA_TESTE.get("t", 0) > 3600:
+    if time.time() - _VISTA_TESTE.get("t", 0) > 300:
         try:
             import httpx
             r = httpx.get("https://maps.googleapis.com/maps/api/streetview/metadata",
@@ -1231,8 +1253,10 @@ def _status_integracoes_publicas() -> list[tuple]:
     if st == "OK":
         out.append(("Vista do local", "ok", "Street View respondendo", ""))
     else:
-        out.append(("Vista do local", "atencao", f"Street View: {html.escape(str(st))}",
-                    "No Google Cloud, ative a Street View Static API e a Maps Static API (mesma chave)."))
+        erro = _VISTA_TESTE.get("erro", "")
+        out.append(("Vista do local", "atencao", f"Street View: {html.escape(str(st))}"
+                    + (f": <code>{html.escape(erro)}</code>" if erro else ""),
+                    html.escape(google_diag.dica(erro) or "No Google Cloud, ative a Street View Static API e a Maps Static API no projeto da chave.")))
     return out
 
 
@@ -1307,9 +1331,14 @@ def _status_conexao() -> tuple[str, str, str, str]:
 
 
 @app.get("/status", response_class=HTMLResponse)
-def status(request: Request) -> HTMLResponse:
-    """Painel único do ambiente, com cores e o que fazer (senha do painel)."""
+def status(request: Request, testar: str = "") -> HTMLResponse:
+    """Painel único do ambiente, com cores e o que fazer (senha do painel). ?testar=1 refaz o teste do Google."""
     _checar_painel(request)
+    if testar:
+        global _CEP_TESTE
+        google_diag.testar(forcar=True)
+        _CEP_TESTE = ()
+        _VISTA_TESTE.clear()
     cores = {"ok": ("#1a7f37", "OK"), "atencao": ("#b58100", "Atenção"), "erro": ("#c62828", "Problema"), "desligado": ("#888", "Desligado")}
     linhas = "".join(
         f"<tr><td><b>{p}</b></td><td><span style='color:#fff;background:{cores[c][0]};border-radius:10px;padding:2px 8px;font-size:12px'>"
