@@ -42,9 +42,9 @@ def corpo(texto=None, tipo="text", context=None, attachment=None):
 
 
 def test_primeira_mensagem_cria_contexto_e_responde():
-    cli = ClienteFalso([decisao(["Olá! Aqui é da Maria Brasileira. Como posso te chamar?"])])
+    cli = ClienteFalso([decisao(["Olá! Aqui é a Mari, da Maria Brasileira 😊 Como posso te chamar?"])])
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Oi, quero orçamento"))
-    assert out["messages"] == [{"text": "Olá! Aqui é da Maria Brasileira. Como posso te chamar?"}]
+    assert out["messages"] == [{"text": "Olá! Aqui é a Mari, da Maria Brasileira 😊 Como posso te chamar?"}]
     assert "variable" not in out
     assert out["context"]["historico"][0] == {"de": "cliente", "texto": "Oi, quero orçamento"}
 
@@ -466,3 +466,11 @@ def test_foto_vai_para_o_modelo_e_analise_vai_so_para_a_equipe():
     assert "~70 m²" not in json.dumps(out1["messages"], ensure_ascii=False)
     out2 = ag.processar(corpo("combinado", context=out1["context"]))
     assert "Análise da foto 1" in out2["summary"] and "~70 m²" in out2["summary"]
+
+
+def test_mari_sem_assistente_virtual():
+    from agente import INSTRUCOES, _menos_robo
+    assert "Você é a Mari" in INSTRUCOES and "Aqui é a Mari, da Maria Brasileira" in INSTRUCOES
+    assert _menos_robo(["Oi! Aqui é a Mari, assistente virtual da Maria Brasileira Contagem. Como posso te chamar?"], []) == [
+        "Oi! Aqui é a Mari da Maria Brasileira Contagem. Como posso te chamar?"]
+    assert _menos_robo(["Sou a Mari, sua atendente virtual."], []) == ["Sou a Mari."]
