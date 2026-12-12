@@ -20,3 +20,9 @@ def _dentro_do_expediente(monkeypatch):
     # os testes nao dependem do horario em que rodam; o aviso fora do expediente e testado a parte
     import expediente
     monkeypatch.setattr(expediente, "proximo_horario", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _radar_sem_rede(monkeypatch):
+    import radar
+    monkeypatch.setattr(radar, "estado", lambda esperar=False: {"em": 0, "eventos": [], "erros": {}})

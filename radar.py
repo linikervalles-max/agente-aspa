@@ -1,0 +1,231 @@
+"""Radar do dia (De 12/12): eventos que podem atrapalhar um atendimento em BH ou Contagem.
+Fontes gratuitas, sem chave:
+- chuva forte / alagamento: avisos do INMET (apiprevmet3) + previsao do Open-Meteo (>= 30 mm no dia);
+- greve de onibus/metro, falta de agua (Copasa) e de luz (Cemig): Google Noticias (RSS), ultimas 48h,
+  filtradas por palavras-chave; agua/luz so contam se a noticia cita o bairro (ou a cidade, sem bairros).
+Le no maximo a cada RADAR_CACHE_MIN (padrao 180) minutos, em 2o plano: a conversa nunca espera.
+A Mari so comenta se o evento atinge o dia e o bairro do cliente; nunca remarca nem cancela.
+AGENTE_RADAR=0 desliga."""
+
+from __future__ import annotations
+
+import html
+import logging
+import os
+import re
+import threading
+import time
+import unicodedata
+import xml.etree.ElementTree as ET
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any
+
+import httpx
+
+log = logging.getLogger("radar")
+BRT = timezone(timedelta(hours=-3))
+IBGE = {"belo horizonte": "3106200", "contagem": "3118601"}
+COORD = {"belo horizonte": (-19.9191, -43.9386), "contagem": (-19.9317, -44.0536)}
+TEMPO_S = 6
+BUSCAS = {
+    "greve": ["greve ônibus BH", "greve metrô BH", "paralisação ônibus Belo Horizonte", "greve ônibus Contagem"],
+    "agua": ["Copasa falta de água bairros BH", "Copasa interrupção abastecimento Contagem"],
+    "luz": ["Cemig desligamento programado Belo Horizonte", "Cemig falta de energia Contagem bairros"],
+}
+CHAVES = {
+    "greve": re.compile(r"greve|paralisa", re.I),
+    "agua": re.compile(r"(falta|sem|interrup\w*|desabastec\w*).{0,40}(água|agua|abastecimento)|copasa", re.I),
+    "luz": re.compile(r"(falta|sem|desligamento|interrup\w*).{0,40}(energia|luz)|cemig", re.I),
+}
+ROTULO = {"chuva": "chuva forte/alagamento", "greve": "greve de transporte", "agua": "falta de água", "luz": "falta de luz"}
+
+_ESTADO: dict[str, Any] = {"em": 0.0, "eventos": [], "erros": {}, "lendo": False}
+_TRAVA = threading.Lock()
+
+
+def ligado() -> bool:
+    return os.environ.get("AGENTE_RADAR", "1") == "1"
+
+
+def _norm(t: str) -> str:
+    return unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode().lower()
+
+
+def _cidade(c: str) -> str:
+    return "contagem" if "contagem" in _norm(c) else "belo horizonte"
+
+
+# ----------------------------------------------------------------- fontes
+def _inmet(http=httpx) -> list[dict]:
+    r = http.get("https://apiprevmet3.inmet.gov.br/avisos/ativos", timeout=TEMPO_S)
+    r.raise_for_status()
+    dados = r.json()
+    avisos = []
+    for grupo in ("hoje", "futuro"):
+        avisos += list((dados or {}).get(grupo) or []) if isinstance(dados, dict) else []
+    out = []
+    for a in avisos:
+        geos = str(a.get("geocodes") or "")
+        cidades = [c for c, cod in IBGE.items() if cod in geos]
+        if not cidades:
+            continue
+        desc = str(a.get("descricao") or a.get("evento") or "aviso meteorológico")
+        try:
+            ini = date.fromisoformat(str(a.get("data_inicio") or a.get("inicio") or "")[:10])
+            fim = date.fromisoformat(str(a.get("data_fim") or a.get("fim") or "")[:10])
+        except ValueError:
+            ini = fim = datetime.now(BRT).date()
+        out.append({"tipo": "chuva", "titulo": f"INMET: {desc} ({a.get('severidade') or 'aviso'})",
+                    "cidades": cidades, "bairros": [], "de": ini.isoformat(), "ate": fim.isoformat(),
+                    "fonte": "INMET", "link": "https://alertas2.inmet.gov.br"})
+    return out
+
+
+def _open_meteo(http=httpx) -> list[dict]:
+    out = []
+    for cidade, (lat, lon) in COORD.items():
+        r = http.get("https://api.open-meteo.com/v1/forecast", timeout=TEMPO_S, params={
+            "latitude": lat, "longitude": lon, "timezone": "America/Sao_Paulo", "forecast_days": 3,
+            "daily": "precipitation_sum"})
+        r.raise_for_status()
+        d = r.json().get("daily") or {}
+        for dia, mm in zip(d.get("time", []), d.get("precipitation_sum", [])):
+            if (mm or 0) >= float(os.environ.get("RADAR_CHUVA_MM", "30")):
+                out.append({"tipo": "chuva", "titulo": f"Previsão de chuva forte ({mm:.0f} mm) — risco de alagamento",
+                            "cidades": [cidade], "bairros": [], "de": dia, "ate": dia, "fonte": "Open-Meteo",
+                            "link": "https://open-meteo.com"})
+    return out
+
+
+def _noticias(tipo: str, bairros_conhecidos: list[str], http=httpx) -> list[dict]:
+    out, vistos = [], set()
+    hoje = datetime.now(BRT).date()
+    for q in BUSCAS[tipo]:
+        r = http.get("https://news.google.com/rss/search", timeout=TEMPO_S,
+                     params={"q": q + " when:2d", "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"})
+        r.raise_for_status()
+        for item in ET.fromstring(r.content).iter("item"):
+            titulo = html.unescape(item.findtext("title") or "").strip()
+            desc = re.sub(r"<[^>]+>", " ", html.unescape(item.findtext("description") or ""))
+            texto = f"{titulo} {desc}"
+            if titulo in vistos or not CHAVES[tipo].search(texto):
+                continue
+            try:
+                pub = parsedate_to_datetime(item.findtext("pubDate") or "").astimezone(BRT)
+            except Exception:
+                pub = datetime.now(BRT)
+            if pub.date() < hoje - timedelta(days=2):
+                continue
+            n = _norm(texto)
+            cidades = [c for c in IBGE if c in n or (c == "belo horizonte" and re.search(r"\bbh\b", n))]
+            if not cidades:
+                continue
+            vistos.add(titulo)
+            bairros = [b for b in bairros_conhecidos if len(b) > 3 and re.search(r"\b" + re.escape(_norm(b)) + r"\b", n)]
+            out.append({"tipo": tipo, "titulo": titulo[:200], "cidades": cidades, "bairros": bairros[:30],
+                        "de": hoje.isoformat(), "ate": (hoje + timedelta(days=2)).isoformat(),
+                        "fonte": "Google Notícias", "link": item.findtext("link") or ""})
+    return out
+
+
+def _bairros_conhecidos() -> list[str]:
+    nomes = []
+    try:
+        import csv
+        with open(os.path.join(os.path.dirname(__file__), "bairros_bh_regionais.csv"), encoding="utf-8") as f:
+            nomes = [r["nome"] for r in csv.DictReader(f)]
+    except Exception:
+        pass
+    return nomes + [b.strip() for b in os.environ.get("RADAR_BAIRROS_EXTRA", "Eldorado,Riacho,Industrial,Ressaca,"
+                                                     "Nacional,Petrolândia,Inconfidentes,Sede,Novo Eldorado").split(",") if b.strip()]
+
+
+def atualizar(http=httpx) -> dict[str, Any]:
+    """Le todas as fontes (cada uma pode falhar sozinha)."""
+    eventos, erros = [], {}
+    bairros = _bairros_conhecidos()
+    fontes = {"INMET": lambda: _inmet(http), "Open-Meteo": lambda: _open_meteo(http),
+              **{f"notícias {t}": (lambda t=t: _noticias(t, bairros, http)) for t in BUSCAS}}
+    for nome, f in fontes.items():
+        try:
+            eventos += f()
+        except Exception as e:  # noqa: BLE001
+            erros[nome] = type(e).__name__
+            log.warning("radar: %s indisponivel (%s)", nome, e)
+    with _TRAVA:
+        _ESTADO.update(em=time.time(), eventos=eventos, erros=erros, lendo=False)
+    return _ESTADO
+
+
+def estado(esperar: bool = False) -> dict[str, Any]:
+    """Ultima leitura; se velha, dispara outra em 2o plano (ou espera, se pedido)."""
+    if not ligado():
+        return {"em": 0, "eventos": [], "erros": {}}
+    velho = time.time() - _ESTADO["em"] > float(os.environ.get("RADAR_CACHE_MIN", "180")) * 60
+    if velho and esperar:
+        return atualizar()
+    if velho:
+        with _TRAVA:
+            if _ESTADO["lendo"]:
+                return _ESTADO
+            _ESTADO["lendo"] = True
+        threading.Thread(target=atualizar, daemon=True).start()
+    return _ESTADO
+
+
+# ----------------------------------------------------------------- uso
+def _data_do_pedido(texto: str, hoje: date) -> date | None:
+    t = _norm(texto)
+    if not t:
+        return None
+    if "amanha" in t:
+        return hoje + timedelta(days=1)
+    if "hoje" in t:
+        return hoje
+    m = re.search(r"(\d{1,2})/(\d{1,2})", t)
+    if m:
+        try:
+            d = date(hoje.year, int(m.group(2)), int(m.group(1)))
+            return d if d >= hoje - timedelta(days=1) else date(hoje.year + 1, d.month, d.day)
+        except ValueError:
+            return None
+    for i, nome in enumerate(["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo"]):
+        if nome in t:
+            return hoje + timedelta(days=(i - hoje.weekday()) % 7 or 7)
+    return None
+
+
+def relevantes(pedido: dict[str, Any], eventos: list[dict] | None = None, hoje: date | None = None) -> list[dict]:
+    """Eventos que atingem a data e o local do pedido."""
+    hoje = hoje or datetime.now(BRT).date()
+    dia = _data_do_pedido(pedido.get("data_desejada") or "", hoje)
+    if not dia or dia > hoje + timedelta(days=2):
+        return []  # so faz sentido para hoje, amanha e depois
+    cidade = _cidade(pedido.get("cidade") or pedido.get("endereco") or "")
+    bairro = _norm(pedido.get("bairro") or "")
+    out = []
+    for e in eventos if eventos is not None else estado()["eventos"]:
+        if cidade not in e["cidades"] or not (e["de"] <= dia.isoformat() <= e["ate"]):
+            continue
+        if e["tipo"] in ("agua", "luz") and e["bairros"] and not (bairro and any(_norm(b) == bairro for b in e["bairros"])):
+            continue
+        if e["tipo"] in ("agua", "luz") and not e["bairros"]:
+            continue  # sem bairro na noticia: nao da para dizer que atinge o cliente
+        out.append({**e, "dia": dia.isoformat()})
+    return out
+
+
+def texto_para_o_modelo(evs: list[dict]) -> str:
+    if not evs:
+        return ""
+    itens = "; ".join(f"{ROTULO[e['tipo']]} em {e['dia'][8:10]}/{e['dia'][5:7]} ({e['titulo']})" for e in evs[:3])
+    return ("RADAR DO DIA (fontes públicas, podem estar incompletas): " + itens + ". Se for falta de água ou luz no bairro "
+            "do cliente, ou chuva forte, comente UMA vez, leve e sem alarde, e pergunte se quer manter a data (ex.: \"Vi que "
+            "há previsão de falta de água no Carmo na segunda. Quer manter a data?\"). Greve: não comente com o cliente. "
+            "Nunca remarque, cancele nem prometa nada por causa disso: a equipe de relacionamento com o cliente decide.")
+
+
+def linhas_para_atendente(evs: list[dict]) -> list[str]:
+    return [f"⚠ Alerta para {e['dia'][8:10]}/{e['dia'][5:7]}: {ROTULO[e['tipo']]} — {e['titulo']} ({e['fonte']})"
+            + (" · risco de atraso da profissional" if e["tipo"] == "greve" else "") for e in evs[:4]]

@@ -31,6 +31,7 @@ import base_planilhas
 import cnpj as cnpj_mod
 import contrato_fluxo
 import expediente
+import radar
 import feriados as feriados_mod
 import vista
 import fichas as fichas_mod
@@ -598,6 +599,10 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
         add("Vista", vista.link_para_equipe(p, os.environ.get("AGENTE_URL_PUBLICA", "") or _URL_BASE["v"]))
     except Exception:
         log.exception("vista: falha no link")
+    try:
+        linhas += radar.linhas_para_atendente(radar.relevantes(p)) if radar.ligado() else []
+    except Exception:
+        log.exception("radar: falha no quadro")
     add("Resumo", ctx.get("resumo_para_equipe"))
     for i, ficha in enumerate(ctx.get("analises_foto") or [], 1):
         add(f"Análise da foto {i} (estimativa, conferir)", ficha)
@@ -1113,6 +1118,13 @@ class AgenteAspa:
             ctx["_fora_expediente"] = None
         if ctx["_fora_expediente"]:
             partes.append(expediente.texto_para_o_modelo(ctx["_fora_expediente"]))
+        try:
+            evs = radar.relevantes(ctx.get("pedido") or {}) if radar.ligado() else []
+        except Exception:
+            log.exception("radar: falha")
+            evs = []
+        if evs:
+            partes.append(radar.texto_para_o_modelo(evs))
         if self.feriados:
             try:
                 cidade = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or ""

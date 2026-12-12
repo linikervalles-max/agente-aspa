@@ -43,6 +43,7 @@ import registro
 import transcricao
 import vista
 import google_diag
+import radar
 from fastapi.concurrency import run_in_threadpool
 
 from area import achar_cep, verificar_cep
@@ -557,6 +558,30 @@ def vista_pagina(codigo: str) -> HTMLResponse:
         fotos = ("<p>O Google não trouxe imagem deste endereço. Se o erro persistir em todos, ative a Street View Static API "
                  "e a Maps Static API no Google Cloud.</p>")
     return _pagina("Vista do local", f"<p><b>{html.escape(endereco)}</b></p>{tab}{fotos}")
+
+
+@app.get("/radar", response_class=HTMLResponse)
+def radar_pagina(request: Request, atualizar: str = "") -> HTMLResponse:
+    """Eventos do dia e de amanha que podem atrapalhar atendimentos (chuva, greve, agua, luz)."""
+    _checar_painel(request)
+    if not radar.ligado():
+        return _pagina("Radar do dia", "<p>Desligado (AGENTE_RADAR=0).</p>")
+    st = radar.atualizar() if atualizar else radar.estado(esperar=True)
+    linhas = "".join(
+        f"<tr><td>{html.escape(radar.ROTULO[e['tipo']])}</td><td>{html.escape(', '.join(e['cidades']))}"
+        + (f"<br><small>{html.escape(', '.join(e['bairros']))}</small>" if e["bairros"] else "")
+        + f"</td><td>{e['de'][8:10]}/{e['de'][5:7]}" + (f" a {e['ate'][8:10]}/{e['ate'][5:7]}" if e["ate"] != e["de"] else "")
+        + f"</td><td>{html.escape(e['titulo'])}<br><small><a href='{html.escape(e['link'])}' rel=noreferrer target=_blank>"
+        f"{html.escape(e['fonte'])}</a></small></td></tr>" for e in st["eventos"])
+    erros = ", ".join(f"{k} ({v})" for k, v in (st.get("erros") or {}).items())
+    corpo = (f"<p><small>Lido às {_hora_brt(st['em'])} (Brasília) · <a href='/radar?atualizar=1'>ler agora</a>"
+             + (f" · fontes fora agora: {html.escape(erros)}" if erros else "") + "</small></p>"
+             + (f"<table><tr><th>Evento</th><th>Onde</th><th>Quando</th><th>Notícia / aviso</th></tr>{linhas}</table>"
+                if linhas else "<p>Nenhum evento encontrado para hoje e os próximos 2 dias.</p>")
+             + "<p><small>Fontes públicas e gratuitas: INMET, Open-Meteo e Google Notícias (Copasa, Cemig, transporte). "
+             "Água e luz só aparecem no atendimento quando a notícia cita o bairro do cliente. A Mari só avisa; quem decide "
+             "remarcar é a equipe.</small></p>")
+    return _pagina("Radar do dia", corpo)
 
 
 @app.get("/volume", response_class=HTMLResponse)
@@ -1212,6 +1237,13 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
                           html.escape(" ".join(dicas) or "Confira se a API está ativada no MESMO projeto da chave e se as restrições da chave a incluem.")
                           + " Depois de mudar, espere uns 5 min e abra <a href='/status?testar=1'>/status?testar=1</a>."))
 
+    if radar.ligado():
+        st = radar.estado()
+        n, erros = len(st.get("eventos") or []), st.get("erros") or {}
+        itens.append(("Radar do dia", "atencao" if erros else "ok",
+                      (f"{n} evento(s) · lido às {_hora_brt(st['em'])}" if st.get("em") else "primeira leitura em andamento")
+                      + (f"<br><small>fora agora: {html.escape(', '.join(erros))}</small>" if erros else ""),
+                      "Abra <a href='/radar'>/radar</a> para ver os eventos." if n else ""))
     itens += _status_integracoes_publicas()
     itens.append(_status_conexao())
     return itens
@@ -1350,7 +1382,7 @@ def status(request: Request, testar: str = "") -> HTMLResponse:
     return _pagina("Status do agente", f"<p><small>Atualizado {_hora_brt()} (horário de Brasília). Recarregue a página para atualizar.</small></p>"
                    f"<table><tr><th>Peça</th><th></th><th>Situação</th><th>O que fazer</th></tr>{linhas}</table>"
                    "<p><small>Detalhes técnicos: <a href='/diagnostico'>/diagnostico</a> · <a href='/saude'>/saude</a> · "
-                   "<a href='/conversas'>conversas</a> · <a href='/volume'>volume</a> · <a href='/fichas'>fichas</a> · <a href='/pos-servico'>pós-serviço</a> · <a href='/contratos'>contratos</a> · "
+                   "<a href='/conversas'>conversas</a> · <a href='/volume'>volume</a> · <a href='/fichas'>fichas</a> · <a href='/pos-servico'>pós-serviço</a> · <a href='/contratos'>contratos</a> · <a href='/radar'>radar</a> · "
                    "<a href='/rota'>rota e chegada</a></small></p>")
 
 
