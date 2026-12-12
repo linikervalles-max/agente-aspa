@@ -3,7 +3,12 @@ o agente mostra o que ja sabe (com dado sensivel mascarado), pede so o que falta
 gera o documento do modelo na Clicksign e envia para assinatura sozinho (decisao da De). A equipe recebe
 o aviso no quadro-resumo.
 
-Modelos: CLICKSIGN_MODELO_CLIENTE e CLICKSIGN_MODELO_PRESTADORA = nome do modelo como aparece em /contratos.
+Pacotes (De 12/12: a prestadora assina varios termos e contratos; a empresa tem o pacote dela):
+CLICKSIGN_PACOTE_CLIENTE e CLICKSIGN_PACOTE_PRESTADORA = nomes dos modelos (como aparecem em /contratos)
+separados por ";". Todos vao no MESMO envelope. CLICKSIGN_MODELO_* (um so) continua valendo.
+Envio (CLICKSIGN_ENVIO): "link" (padrao) = a Clicksign nao avisa e o agente manda o link de assinatura
+pelo proprio WhatsApp; "email" = a Clicksign manda por e-mail; "whatsapp" = a Clicksign manda pelo WhatsApp
+dela (so se o plano permitir).
 AGENTE_CONTRATO=0 desliga o gatilho.
 """
 
@@ -56,8 +61,30 @@ def rotulo(campo: str) -> str:
     return campo.replace("_", " ").strip().capitalize()
 
 
+def pacote(publico: str) -> list[str]:
+    """Modelos do pacote de assinatura do publico (cliente/empresa ou prestadora)."""
+    suf = "PRESTADORA" if publico == "prestadora" else "CLIENTE"
+    bruto = os.environ.get(f"CLICKSIGN_PACOTE_{suf}") or os.environ.get(f"CLICKSIGN_MODELO_{suf}", "")
+    vistos: list[str] = []
+    for n in re.split(r"[;\n|]", bruto):
+        n = n.strip()
+        if n and n not in vistos:
+            vistos.append(n)
+    return vistos
+
+
 def nome_do_modelo(publico: str) -> str:
-    return os.environ.get("CLICKSIGN_MODELO_PRESTADORA" if publico == "prestadora" else "CLICKSIGN_MODELO_CLIENTE", "")
+    """Nome do pacote para mensagens e para saber se esta configurado ('' = desligado)."""
+    return " + ".join(pacote(publico))
+
+
+def campos_do_pacote(nomes: list[str], modelos: dict[str, dict]) -> list[str]:
+    campos: list[str] = []
+    for n in nomes:
+        for c in modelos[n].get("campos") or []:
+            if c not in campos:
+                campos.append(c)
+    return campos
 
 
 def auto_preencher(campos: list[str], ctx: dict[str, Any], phone: str) -> dict[str, str]:
@@ -109,10 +136,14 @@ def resumo_para_cliente(campos: list[str], valores: dict[str, str]) -> str:
     return "\n".join(linhas)
 
 
+def modo_envio() -> str:
+    """link (padrao): nos mandamos o link pelo WhatsApp do agente; email; whatsapp (recurso do plano Clicksign)."""
+    m = os.environ.get("CLICKSIGN_ENVIO", "link").strip().lower()
+    return m if m in ("link", "email", "whatsapp") else "link"
+
+
 def por_whatsapp() -> bool:
-    """CLICKSIGN_ENVIO=whatsapp: o link de assinatura vai pelo WhatsApp do proprio numero (precisa do recurso
-    de WhatsApp na conta Clicksign). Padrao: e-mail."""
-    return os.environ.get("CLICKSIGN_ENVIO", "email").lower() == "whatsapp"
+    return modo_envio() == "whatsapp"
 
 
 def faltando(campos: list[str], valores: dict[str, str], sig: dict[str, str]) -> list[str]:
@@ -156,15 +187,18 @@ def passo(ctx: dict[str, Any], texto: str, phone: str, publico: str, modelos: di
     if c.get("etapa") in (None, "enviado", "cancelado", "falhou"):
         if not disparou(ultima_do_agente, texto):
             return None
-        nome_m = nome_do_modelo(publico)
-        if not nome_m or nome_m not in modelos:
+        nomes = pacote(publico)
+        sem = [n for n in nomes if n not in modelos]
+        if not nomes or sem:
             return {"mensagens": ["Perfeito! Vou pedir para a equipe preparar o contrato e te enviar por aqui."], "fim": True,
-                    "resumo": "Cliente pediu o contrato, mas o modelo da Clicksign não está configurado "
-                              "(CLICKSIGN_MODELO_CLIENTE / _PRESTADORA). Enviar manualmente."}
-        campos = list(modelos[nome_m].get("campos") or [])
+                    "resumo": "Pediu o contrato, mas o pacote da Clicksign não está configurado"
+                              + (f" (modelo não encontrado: {', '.join(sem)})" if sem else
+                                 " (CLICKSIGN_PACOTE_CLIENTE / _PRESTADORA)") + ". Enviar manualmente."}
+        nome_m = " + ".join(nomes)
+        campos = campos_do_pacote(nomes, modelos)
         valores = auto_preencher(campos, ctx, phone)
         sig = {"nome": ctx.get("cliente_nome") if len(str(ctx.get("cliente_nome") or "").split()) >= 2 else "", "email": ""}
-        c = ctx["contrato"] = {"etapa": "coletando", "modelo": nome_m, "campos": campos, "valores": valores, "assinante": sig}
+        c = ctx["contrato"] = {"etapa": "coletando", "modelo": nome_m, "pacote": nomes, "campos": campos, "valores": valores, "assinante": sig}
         partes = ["Perfeito! Para gerar o contrato, confira o que já tenho:"]
         r = resumo_para_cliente(campos, valores)
         if r:
@@ -183,15 +217,23 @@ def passo(ctx: dict[str, Any], texto: str, phone: str, publico: str, modelos: di
     campos, valores, sig = c["campos"], c["valores"], c["assinante"]
     if c["etapa"] == "confirmar" and CONFIRMA.search(texto or "") and not faltando(campos, valores, sig):
         try:
-            r = criar_e_enviar(c["modelo"], valores, sig, phone)
+            r = criar_e_enviar(c.get("pacote") or [c["modelo"]], valores, sig, phone)
         except Exception as e:  # noqa: BLE001
             log.warning("contrato: falha na Clicksign: %s", e)
             c["etapa"] = "falhou"
             return {"mensagens": ["Tive um problema para gerar o contrato agora. A equipe vai te enviar por aqui."], "fim": True,
                     "resumo": f"Contrato NÃO gerado (erro na Clicksign: {str(e)[:150]}). Dados conferidos pelo cliente; enviar manualmente."}
         c["etapa"], c["envelope_id"] = "enviado", r.get("envelope_id")
-        onde = "aqui no WhatsApp" if por_whatsapp() else f"o e-mail {mascarar('email', sig['email'])}"
-        return {"mensagens": [f"Pronto! Enviei o contrato para assinatura por {onde}. É só abrir o link da Clicksign e assinar."],
+        varios = len(c.get("pacote") or []) > 1
+        oque = "os documentos" if varios else "o contrato"
+        if r.get("link"):
+            msgs = [f"Pronto! Aqui está o link para assinar {oque}:\n{r['link']}",
+                    "A Clicksign vai pedir um código enviado ao seu e-mail para confirmar a assinatura."]
+        else:
+            onde = "aqui no WhatsApp" if r.get("via") == "whatsapp" or (not r.get("via") and por_whatsapp()) \
+                else f"o e-mail {mascarar('email', sig['email'])}"
+            msgs = [f"Pronto! Enviei {oque} para assinatura por {onde}. É só abrir o link da Clicksign e assinar."]
+        return {"mensagens": msgs,
                 "fim": True, "resumo": f"Contrato ({c['modelo']}) gerado e enviado para assinatura pela Clicksign "
                                        f"(envelope {r.get('envelope_id')}). Acompanhar em /contratos."}
 

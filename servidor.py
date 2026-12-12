@@ -480,6 +480,31 @@ def _vista_imagem(endereco: str, tipo: str) -> tuple[bytes, str] | None:
     return _VISTA_IMG[k]
 
 
+@app.get("/assinar/{codigo}", response_class=HTMLResponse)
+def assinar_pagina(codigo: str) -> HTMLResponse:
+    """Assinatura do pacote pelo link que o agente manda no WhatsApp (widget oficial da Clicksign).
+    O codigo e assinado (envelope:signatario); ninguem monta link para outro envelope."""
+    import clicksign
+    alvo = vista.abrir(codigo)
+    if not alvo or ":" not in alvo:
+        raise HTTPException(status_code=404)
+    signatario = alvo.split(":", 1)[1]
+    host = clicksign.base().rsplit("/api/", 1)[0]
+    corpo = f"""<p>Confira os documentos e assine logo abaixo. A Clicksign vai pedir um código enviado ao seu e-mail.</p>
+<div id="container" style="height:640px"></div>
+<p id="ok" style="display:none;font-weight:bold">Assinatura concluída. Obrigado! Pode fechar esta página.</p>
+<script src="https://cdn-public-library.clicksign.com/embedded/embedded.min-2.1.0.js"></script>
+<script>
+var w = new Clicksign({json.dumps(signatario)});
+w.endpoint = {json.dumps(host)};
+w.origin = window.origin;
+w.mount('container');
+w.on('resized', function(e) {{ document.getElementById('container').style.height = e.data.height + 'px'; }});
+w.on('signed', function() {{ document.getElementById('ok').style.display = 'block'; }});
+</script>"""
+    return _pagina("Assinatura de documentos", corpo)
+
+
 @app.get("/vista/img/{codigo}/{tipo}")
 def vista_img(codigo: str, tipo: str):
     """Imagem da rua ou do satelite. A chave do Google fica no servidor."""
@@ -812,6 +837,14 @@ def contratos_painel(request: Request, modelo: str = "", ok: str = "", recarrega
             + (f"<b style='color:#b00'>falhou</b> ({html.escape(d['erro'])})" if d.get("erro")
                else f"{d.get('encontrados', 0)} modelo(s) encontrados pela API")
             + " · <a href='/contratos?recarregar=1'>recarregar</a></small></p>")
+    import contrato_fluxo
+    pac = []
+    for pub, rot in (("cliente", "Clientes/empresas"), ("prestadora", "Prestadoras")):
+        nomes = contrato_fluxo.pacote(pub)
+        itens = ", ".join(html.escape(n) + ("" if n in ms else " <b style='color:#b00'>(não encontrado)</b>") for n in nomes)
+        pac.append(f"{rot}: {itens or '<i>não configurado</i>'}")
+    diag += ("<p><small>Pacotes pelo WhatsApp (CLICKSIGN_PACOTE_CLIENTE / _PRESTADORA, nomes separados por ;): "
+             + " · ".join(pac) + f" · envio: {contrato_fluxo.modo_envio()}</small></p>")
     adicionar = ("<details" + ("" if ms else " open") + "><summary>Adicionar modelo pela chave</summary>"
                  "<form method=post action='/contratos'><p><small>Na Clicksign: Automação &gt; Modelos, copie a CHAVE do modelo. "
                  "Os campos são lidos do modelo; se não forem, escreva-os separados por vírgula (ex.: razao_social, cnpj, valor).</small></p>"

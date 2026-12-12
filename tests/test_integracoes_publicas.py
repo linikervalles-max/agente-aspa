@@ -98,7 +98,7 @@ def test_clicksign_monta_envelope_em_rascunho(monkeypatch):
     caminhos = [c[1].split("/api/v3")[1] for c in h.chamadas]
     assert caminhos == ["/envelopes", "/envelopes/id1/documents", "/envelopes/id1/signers",
                         "/envelopes/id1/requirements", "/envelopes/id1/requirements"]
-    assert all(c[0] == "POST" for c in h.chamadas) and r == {"envelope_id": "id1", "documento_id": "id2"}
+    assert all(c[0] == "POST" for c in h.chamadas) and r["envelope_id"] == "id1" and r["documento_id"] == "id2"
     assert h.chamadas[0][3]["Authorization"] == "tok" and h.chamadas[0][1].startswith("https://sandbox.")
     assert h.chamadas[1][2]["data"]["attributes"]["filename"] == "contrato.docx"
     sig = h.chamadas[2][2]["data"]["attributes"]
@@ -138,3 +138,19 @@ def test_clicksign_le_modelos_e_campos_da_conta(monkeypatch):
 
     m = clicksign.modelos(http=H())
     assert m == {"Proposta empresa": {"key": "uuid-1", "campos": ["razao_social", "cnpj"]}}
+
+
+def test_clicksign_pacote_varios_modelos_no_mesmo_envelope_modo_link(monkeypatch):
+    import clicksign
+    monkeypatch.setenv("CLICKSIGN_TOKEN", "tok")
+    h = HttpFalso()
+    r = clicksign.criar_envelope_pacote("Pacote", [{"key": "A", "dados": {"x": "1"}}, {"key": "B", "dados": {}}],
+                                        [{"nome": "Ana Souza", "email": "ana@x.com", "via": "link"}], http=h)
+    caminhos = [c[1].split("/api/v3")[1] for c in h.chamadas]
+    assert caminhos.count("/envelopes/id1/documents") == 2 and caminhos.count("/envelopes/id1/requirements") == 4
+    sig = h.chamadas[3][2]["data"]["attributes"]["communicate_events"]
+    assert sig["signature_request"] == "none" and sig["signature_reminder"] == "none"
+    assert r["documentos"] == ["id2", "id3"] and r["signatarios"] == ["id4"]
+    h2 = HttpFalso()
+    clicksign.enviar("env", http=h2, notificar=False)
+    assert [c[0] for c in h2.chamadas] == ["PATCH"]

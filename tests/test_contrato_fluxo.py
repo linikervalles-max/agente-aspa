@@ -42,3 +42,36 @@ def test_sem_pergunta_nossa_sim_solto_nao_dispara():
     assert cf.disparou("Posso te mandar o contrato para assinar?", "claro")
     assert not cf.disparou("Podemos enviar o contrato?", "não, ainda não")
     assert cf.disparou("", "pode enviar o contrato")
+
+
+def test_pacote_prestadora_com_link_pelo_whatsapp(monkeypatch):
+    monkeypatch.setenv("CLICKSIGN_PACOTE_PRESTADORA", "Contrato prestadora; Termo de conduta ; Contrato prestadora")
+    monkeypatch.delenv("CLICKSIGN_ENVIO", raising=False)
+    assert cf.pacote("prestadora") == ["Contrato prestadora", "Termo de conduta"] and cf.modo_envio() == "link"
+    modelos = {"Contrato prestadora": {"key": "a", "campos": ["cpf", "endereco"]},
+               "Termo de conduta": {"key": "b", "campos": ["cpf", "data"]}}
+    assert cf.campos_do_pacote(cf.pacote("prestadora"), modelos) == ["cpf", "endereco", "data"]
+    enviados = []
+    extrair = [{"valores": {"cpf": "12345678901", "endereco": "Rua X, 1, Centro", "data": "12/12/2026"},
+                "assinante_nome": "Maria Lima", "assinante_email": "maria@x.com"}]
+    ctx = {}
+    r = cf.passo(ctx, "quero assinar o contrato", "5531999990000", "prestadora", modelos, lambda c, t: extrair.pop(0),
+                 lambda nomes, v, s, t: enviados.append(nomes) or {"envelope_id": "e1", "link": "https://x/assinar/abc"})
+    assert not r["fim"]
+    cf.passo(ctx, "cpf 123.456.789-01, Rua X, 1, Centro, 12/12/2026, Maria Lima maria@x.com", "", "prestadora",
+             modelos, lambda c, t: extrair.pop(0), None)
+    assert ctx["contrato"]["etapa"] == "confirmar"
+    r = cf.passo(ctx, "sim", "", "prestadora", modelos, None,
+                 lambda nomes, v, s, t: enviados.append(nomes) or {"envelope_id": "e1", "link": "https://x/assinar/abc"})
+    assert enviados == [["Contrato prestadora", "Termo de conduta"]] and r["fim"]
+    assert "https://x/assinar/abc" in r["mensagens"][0] and "os documentos" in r["mensagens"][0]
+
+
+def test_pagina_de_assinatura_so_com_codigo_valido():
+    from fastapi.testclient import TestClient
+    import servidor
+    import vista
+    c = TestClient(servidor.app)
+    assert c.get("/assinar/abc.def").status_code == 404
+    p = c.get("/assinar/" + vista.assinar("env1:sig9"))
+    assert p.status_code == 200 and '"sig9"' in p.text and "embedded.min" in p.text

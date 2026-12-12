@@ -138,38 +138,56 @@ def _so_digitos(t: Any) -> str:
 def criar_envelope(nome: str, modelo_key: str, dados: dict[str, str], signatarios: list[dict],
                    arquivo: str = "documento.docx", http=None) -> dict:
     """Cria envelope + documento do modelo + signatarios + requisitos. Fica em RASCUNHO (nao envia)."""
+    return criar_envelope_pacote(nome, [{"key": modelo_key, "arquivo": arquivo, "dados": dados}], signatarios, http)
+
+
+def criar_envelope_pacote(nome: str, documentos: list[dict], signatarios: list[dict], http=None) -> dict:
+    """Pacote de assinatura: varios modelos no MESMO envelope (ex.: contrato + termos da prestadora).
+    documentos = [{"key", "arquivo", "dados"}]. signatario "via": email | whatsapp | link (link = a Clicksign
+    nao avisa; nos mandamos o link de assinatura pelo WhatsApp do agente). Fica em RASCUNHO."""
     env = _req("POST", "/envelopes", {"data": {"type": "envelopes", "attributes": {"name": nome[:120]}}}, http)
     env_id = env["data"]["id"]
-    doc = _req("POST", f"/envelopes/{env_id}/documents", {"data": {"type": "documents", "attributes": {
-        "filename": arquivo if arquivo.endswith((".doc", ".docx")) else arquivo + ".docx",
-        "template": {"key": modelo_key.strip().lower(), "data": dados}}}}, http)
-    doc_id = doc["data"]["id"]
+    doc_ids = []
+    for d in documentos:
+        arq = d.get("arquivo") or "documento.docx"
+        doc = _req("POST", f"/envelopes/{env_id}/documents", {"data": {"type": "documents", "attributes": {
+            "filename": arq if arq.endswith((".doc", ".docx")) else arq + ".docx",
+            "template": {"key": str(d["key"]).strip().lower(), "data": d.get("dados") or {}}}}}, http)
+        doc_ids.append(doc["data"]["id"])
+    sig_ids = []
     for s in signatarios:
         via = s.get("via") or ("whatsapp" if s.get("telefone") else "email")
+        pedido = "none" if via == "link" else via
         attrs: dict[str, Any] = {"name": s["nome"].strip(), "has_documentation": False,
-                                 "communicate_events": {"signature_request": via, "signature_reminder": "email"
-                                                        if s.get("email") else "none", "document_signed": "email"
-                                                        if s.get("email") else via}}
+                                 "communicate_events": {"signature_request": pedido,
+                                                        "signature_reminder": "email" if s.get("email") and via != "link" else "none",
+                                                        "document_signed": "email" if s.get("email") else via}}
         if s.get("email"):
             attrs["email"] = s["email"].strip()
         if s.get("telefone"):
             attrs["phone_number"] = _so_digitos(s["telefone"])[-11:]
         sig = _req("POST", f"/envelopes/{env_id}/signers", {"data": {"type": "signers", "attributes": attrs}}, http)
         sig_id = sig["data"]["id"]
-        rel = {"document": {"data": {"type": "documents", "id": doc_id}},
-               "signer": {"data": {"type": "signers", "id": sig_id}}}
-        _req("POST", f"/envelopes/{env_id}/requirements", {"data": {"type": "requirements", "attributes": {
-            "action": "agree", "role": s.get("papel") or "sign"}, "relationships": rel}}, http)
-        _req("POST", f"/envelopes/{env_id}/requirements", {"data": {"type": "requirements", "attributes": {
-            "action": "provide_evidence", "auth": "whatsapp" if via == "whatsapp" else "email"},
-            "relationships": rel}}, http)
-    return {"envelope_id": env_id, "documento_id": doc_id}
+        sig_ids.append(sig_id)
+        for doc_id in doc_ids:
+            rel = {"document": {"data": {"type": "documents", "id": doc_id}},
+                   "signer": {"data": {"type": "signers", "id": sig_id}}}
+            _req("POST", f"/envelopes/{env_id}/requirements", {"data": {"type": "requirements", "attributes": {
+                "action": "agree", "role": s.get("papel") or "sign"}, "relationships": rel}}, http)
+            _req("POST", f"/envelopes/{env_id}/requirements", {"data": {"type": "requirements", "attributes": {
+                "action": "provide_evidence", "auth": "whatsapp" if via == "whatsapp" else "email"},
+                "relationships": rel}}, http)
+    return {"envelope_id": env_id, "documento_id": doc_ids[0] if doc_ids else "", "documentos": doc_ids,
+            "signatarios": sig_ids}
 
 
-def enviar(envelope_id: str, mensagem: str = "", http=None) -> None:
-    """Ativa o envelope e notifica os signatarios (so depois do clique da equipe)."""
+def enviar(envelope_id: str, mensagem: str = "", http=None, notificar: bool = True) -> None:
+    """Ativa o envelope e (se notificar) pede a Clicksign avisar os signatarios. notificar=False: modo link,
+    o link vai pelo nosso WhatsApp."""
     _req("PATCH", f"/envelopes/{envelope_id}", {"data": {"id": envelope_id, "type": "envelopes",
                                                          "attributes": {"status": "running"}}}, http)
+    if not notificar:
+        return
     corpo: dict[str, Any] = {"data": {"type": "notifications"}}
     if mensagem:
         corpo["data"]["attributes"] = {"message": mensagem[:500]}

@@ -848,14 +848,24 @@ class AgenteAspa:
             if modelos is None:
                 modelos = clicksign.modelos(extras=contratos.modelos_salvos()) if clicksign.ligado() else {}
 
-            def criar_e_enviar(nome_modelo: str, valores: dict, sig: dict, tel: str) -> dict:
-                via = "whatsapp" if contrato_fluxo.por_whatsapp() else "email"
-                r = clicksign.criar_envelope(f"{nome_modelo} - {sig['nome']}", modelos[nome_modelo]["key"], valores,
-                                             [{"nome": sig["nome"], "email": sig.get("email", ""), "telefone": tel[-11:],
-                                               "via": via}], _norm_arquivo(nome_modelo))
-                clicksign.enviar(r["envelope_id"])
+            def criar_e_enviar(nomes: list[str], valores: dict, sig: dict, tel: str) -> dict:
+                modo = contrato_fluxo.modo_envio()
+                base_url = (os.environ.get("AGENTE_URL_PUBLICA", "") or _URL_BASE["v"]).rstrip("/")
+                if modo == "link" and not base_url:
+                    modo = "email"  # sem endereco publico conhecido nao da para montar o link
+                docs = [{"key": modelos[n]["key"], "arquivo": _norm_arquivo(n),
+                         "dados": {k: v for k, v in valores.items()
+                                   if not modelos[n].get("campos") or k in modelos[n]["campos"]}} for n in nomes]
+                nome_pacote = " + ".join(nomes)
+                r = clicksign.criar_envelope_pacote(
+                    f"{nome_pacote} - {sig['nome']}", docs,
+                    [{"nome": sig["nome"], "email": sig.get("email", ""), "telefone": tel[-11:], "via": modo}])
+                clicksign.enviar(r["envelope_id"], notificar=modo != "link")
+                r["via"] = modo
+                if modo == "link" and r.get("signatarios"):
+                    r["link"] = f"{base_url}/assinar/{vista.assinar(r['envelope_id'] + ':' + r['signatarios'][0])}"
                 try:
-                    contratos.gravar(nome_modelo, publico, sig["nome"], r["envelope_id"], "running")
+                    contratos.gravar(nome_pacote, publico, sig["nome"], r["envelope_id"], "running")
                 except Exception:
                     log.exception("contrato: nao gravei no banco")
                 return r
