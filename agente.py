@@ -183,7 +183,8 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "nome", "unidade", "servico", "tipo_espaco", "bairro", "cidade",
                 "tamanho", "data_desejada", "empresa", "fotos_recebidas", "endereco", "turno", "profissional",
                 "horas", "horario_chegada", "almoco", "forma_pagamento", "ponto_referencia", "prioridades",
-                "perfil_estilo", "perfil_profissional",
+                "perfil_estilo", "perfil_profissional", "nome_completo", "predio_condominio", "grau_sujidade",
+                "pavimentos", "reforma", "animais", "como_conheceu",
             ],
             "properties": {
                 "nome": {"type": "string"},
@@ -206,6 +207,13 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "ponto_referencia": {"type": "string", "description": "Ponto de referência do endereço, se o cliente disse"},
                 "prioridades": {"type": "string", "description": "Prioridades da limpeza que o cliente deu (ex.: 'banheiros; armários da cozinha por dentro e por fora')"},
                 "perfil_estilo": {"type": "string", "enum": ["", "ágil", "detalhista"], "description": "Estilo de profissional que o cliente prefere. Ágil e detalhista se excluem: vale o último que o cliente disse"},
+                "nome_completo": {"type": "string", "description": "Nome completo do cliente (pessoa), se disse"},
+                "predio_condominio": {"type": "string", "description": "Nome do prédio/condomínio e bloco, ou 'casa'/'não tem'"},
+                "grau_sujidade": {"type": "string", "enum": ["", "pouco suja", "suja", "muito suja"]},
+                "pavimentos": {"type": "string", "description": "Quantos pavimentos/andares tem o local"},
+                "reforma": {"type": "string", "description": "Se passou por reforma e se há resíduos de obra (ex.: 'não'; 'sim, com resíduos')"},
+                "animais": {"type": "string", "description": "Animais no local (ex.: 'não'; '1 cachorro')"},
+                "como_conheceu": {"type": "string", "description": "Como conheceu a Maria Brasileira"},
                 "perfil_profissional": {"type": "string", "description": "Outras preferências sobre a profissional, do que gosta e do que NÃO gosta (ex.: 'não fumante; conversa pouco; não gosta de quem chega atrasada'). Profissional só pelo primeiro nome"},
             },
         },
@@ -379,6 +387,36 @@ CHECKLIST_RECORRENTE = (("endereco", "endereço atual"), ("horas", "horas contra
                         ("perfil", "perfil de profissional que gosta ou não gosta"))
 
 
+# checklist obrigatorio do PRIMEIRO atendimento (De 12/12, texto da Paula): perguntar ao cliente, NAO tirar da base
+CHECKLIST_PRIMEIRO = (("nome_completo", "nome completo"), ("cpf", "CPF"), ("endereco", "endereço completo com CEP, número e complemento"),
+                      ("predio_condominio", "prédio/condomínio e bloco"), ("ponto_referencia", "ponto de referência"),
+                      ("email", "e-mail"), ("horario_chegada", "horário de chegada da profissional"),
+                      ("forma_pagamento", "forma de pagamento"), ("almoco", "almoço da profissional"),
+                      ("grau_sujidade", "grau de sujidade"), ("tamanho", "tamanho do local"), ("pavimentos", "pavimentos"),
+                      ("reforma", "reforma/resíduos de obra"), ("animais", "animais"), ("como_conheceu", "como conheceu a Maria Brasileira"),
+                      ("data_desejada", "data da diária"), ("horas", "carga horária"), ("servico", "serviços"),
+                      ("perfil", "perfil de profissional que gosta"))
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+
+
+def faltando_primeiro(ctx: dict[str, Any]) -> list[str]:
+    p = ctx.get("pedido") or {}
+    falas = " ".join(h.get("texto", "") for h in ctx.get("historico") or [] if h.get("de") == "cliente")
+    falta = []
+    for campo, rotulo in CHECKLIST_PRIMEIRO:
+        if campo == "cpf":
+            ok = len(((ctx.get("cobranca") or {}).get("doc_informado") or "")) in (11, 14)
+        elif campo == "email":
+            ok = bool(_EMAIL.search(falas)) or "@" in (ctx.get("_ultimo_cliente") or "")
+        elif campo == "perfil":
+            ok = bool(p.get("perfil_estilo") or p.get("perfil_profissional"))
+        else:
+            ok = bool(str(p.get(campo) or "").strip())
+        if not ok:
+            falta.append(rotulo)
+    return falta
+
+
 def e_recorrente(ctx: dict[str, Any]) -> bool:
     """Cliente que ja foi atendido antes (nao e o primeiro atendimento)."""
     if ctx.get("recorrente"):
@@ -539,9 +577,19 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
     add("Ponto de referência", p.get("ponto_referencia"))
     add("Prioridades", p.get("prioridades"))
     add("Perfil de profissional preferido", perfil_preferido(ctx))
+    add("Nome completo", p.get("nome_completo"))
+    add("Prédio/condomínio", p.get("predio_condominio"))
+    add("Grau de sujidade", p.get("grau_sujidade"))
+    add("Pavimentos", p.get("pavimentos"))
+    add("Reforma", p.get("reforma"))
+    add("Animais", p.get("animais"))
+    add("Como conheceu", p.get("como_conheceu"))
     if e_recorrente(ctx):
         falta = faltando_recorrente(p)
         add("Checklist de cliente recorrente", ("FALTOU: " + "; ".join(falta)) if falta else "completo")
+    elif p.get("servico"):
+        falta = faltando_primeiro(ctx)
+        add("Checklist de 1º atendimento", ("FALTOU: " + "; ".join(falta)) if falta else "completo")
     if ctx.get("empresa_cnpj"):
         e = ctx["empresa_cnpj"]
         add("Empresa (Receita)", " · ".join(x for x in (e.get("razao_social"), e.get("atividade"), e.get("situacao"),
@@ -655,6 +703,19 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                    + ("Ainda falta: " + "; ".join(falta) + ". " if falta else "Checklist completo. ")
                    + ("Da última vez (CONFIRME em vez de perguntar do zero): " + json.dumps(ja, ensure_ascii=False, sort_keys=True)
                       if ja else ""))
+    elif (ctx.get("pedido") or {}).get("servico") or len(ctx.get("historico") or []) >= 2:
+        falta = faltando_primeiro(ctx)
+        estado += ("\nPRIMEIRO ATENDIMENTO deste cliente: para agendar, estes dados precisam ser respondidos PELO CLIENTE "
+                   "(não use a planilha da base como resposta, ela está incompleta; no máximo confirme): nome completo, CPF, "
+                   "endereço completo com CEP, número e complemento, prédio/condomínio e bloco, ponto de referência, e-mail, "
+                   "horário de chegada da profissional, forma de pagamento (boleto, transferência bancária ou Pix), se ela "
+                   "deve levar almoço, grau de sujidade (pouco suja, suja ou muito suja), tamanho (metragem ou quartos, sala, "
+                   "cozinha, banheiros, área externa), pavimentos, reforma e resíduos de obra, animais, como conheceu a Maria "
+                   "Brasileira, data e carga horária, serviços (limpeza, pós-obra, passadoria, estofados) e perfil de "
+                   "profissional que gosta (ágil OU detalhista...). Conduza de forma fluida, juntando no máximo 2 ou 3 dados "
+                   "que andam juntos por pergunta, aproveitando o que o cliente já disse; nada de formulário. Dados pessoais "
+                   "(nome completo, CPF, e-mail) peça só quando o cliente já decidiu agendar. "
+                   + ("Ainda falta: " + "; ".join(falta) + "." if falta else "Checklist completo."))
     if ctx.get("base"):
         estado += ("\nCADASTRO DA PLANILHA DO SISTEMA (exportação do Conexão; o cadastro ao vivo, se houver, vale mais): "
                    + json.dumps(ctx["base"], ensure_ascii=False, sort_keys=True)

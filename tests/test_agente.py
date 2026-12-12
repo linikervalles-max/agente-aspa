@@ -17,7 +17,8 @@ PEDIDO_VAZIO = {
     "nome": "", "unidade": "", "servico": "", "tipo_espaco": "", "bairro": "",
     "cidade": "", "tamanho": "", "data_desejada": "", "empresa": "", "fotos_recebidas": 0, "endereco": "",
     "turno": "", "profissional": "", "horas": "", "horario_chegada": "", "almoco": "", "forma_pagamento": "",
-    "ponto_referencia": "", "prioridades": "", "perfil_estilo": "", "perfil_profissional": ""}
+    "ponto_referencia": "", "prioridades": "", "perfil_estilo": "", "perfil_profissional": "", "nome_completo": "",
+    "predio_condominio": "", "grau_sujidade": "", "pavimentos": "", "reforma": "", "animais": "", "como_conheceu": ""}
 
 
 class ClienteFalso:

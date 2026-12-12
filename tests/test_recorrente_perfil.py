@@ -36,3 +36,15 @@ def test_prompt_e_quadro_do_recorrente():
     assert "CLIENTE RECORRENTE" in sistema and "NADA de bloco" in sistema and "cliente oferece" in sistema
     q = out.get("summary") or out["context"].get("quadro_para_equipe", "")
     assert "Prioridades: armários da cozinha" in q and "detalhista" in q and "FALTOU" in q
+
+
+def test_checklist_primeiro_atendimento():
+    ctx = {"pedido": {"servico": "limpeza", "nome_completo": "Ana Souza", "endereco": "Rua X, 1, ap 2, 30310-710",
+                      "perfil_estilo": "detalhista"},
+           "cobranca": {"doc_informado": "12345678909"},
+           "historico": [{"de": "cliente", "texto": "meu email é ana@x.com"}]}
+    falta = agente.faltando_primeiro(ctx)
+    assert "CPF" not in falta and "e-mail" not in falta and "nome completo" not in falta
+    assert "perfil de profissional que gosta" not in falta and "grau de sujidade" in falta and "como conheceu a Maria Brasileira" in falta
+    q = agente.quadro_resumo(ctx, "orcamento", "5531999990000")
+    assert "Checklist de 1º atendimento: FALTOU" in q
