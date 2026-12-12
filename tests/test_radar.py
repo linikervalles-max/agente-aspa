@@ -59,5 +59,5 @@ def test_sugere_dia_livre_da_profissional_citada():
     e = [{"tipo": "greve", "ate": "2026-12-14"}]
     assert r.dia_alternativo(e) == "15/12"
     t = r.texto_profissional(e, "Evelyn Souza")
-    assert "consulte a agenda dela para 15/12" in t and "que a Evelyn também tem livre" in t
+    assert "consulte a agenda dela para 15/12" in t and "que a Evelyn também tem livre" in t and "trocar de prestadora" in t
     assert r.texto_profissional(e, "") == ""

@@ -254,7 +254,9 @@ def texto_profissional(evs: list[dict], profissional: str) -> str:
     return (f" O cliente citou a profissional {nome}: antes de perguntar, consulte a agenda dela para {alt} "
             f"(consulta_agenda com data {alt} e a profissional) e, se ela estiver livre, sugira na MESMA pergunta: "
             f"\"Quer manter segunda ou prefere {alt}, que a {nome} também tem livre?\" (use o dia da semana). "
-            "Se não estiver livre, pergunte só se quer manter a data. Não consulte outros dias.")
+            f"Se ela NÃO estiver livre em {alt}, ofereça manter a data com ela OU trocar de prestadora em {alt}, usando as "
+            "sugestões da consulta (outra profissional livre e compatível com o perfil do cliente, só o primeiro nome), ex.: "
+            f"\"Quer manter segunda com a {nome} ou prefere {alt} com a Rosa?\". Não consulte outros dias.")
 
 
 def linhas_para_atendente(evs: list[dict]) -> list[str]:
