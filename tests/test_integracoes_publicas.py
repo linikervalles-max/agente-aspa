@@ -154,3 +154,17 @@ def test_clicksign_pacote_varios_modelos_no_mesmo_envelope_modo_link(monkeypatch
     h2 = HttpFalso()
     clicksign.enviar("env", http=h2, notificar=False)
     assert [c[0] for c in h2.chamadas] == ["PATCH"]
+
+
+def test_cnpj_regime_tributario():
+    import cnpj
+    assert cnpj.regime({"opcao_pelo_mei": True, "opcao_pelo_simples": True}) == "MEI"
+    assert cnpj.regime({"opcao_pelo_mei": False, "opcao_pelo_simples": True}) == "Simples Nacional"
+    assert cnpj.regime({"opcao_pelo_simples": False, "regime_tributario": [
+        {"ano": 2023, "forma_de_tributacao": "LUCRO REAL"}, {"ano": 2025, "forma_de_tributacao": "LUCRO PRESUMIDO"}]}) == "Lucro Presumido"
+    assert cnpj.regime({"opcao_pelo_simples": False}) == "Outro (fora do Simples)"
+    assert cnpj.regime({}) == ""
+    r = cnpj.resumo({"razao_social": "PADARIA X LTDA", "opcao_pelo_simples": True})
+    assert r["regime_tributario"] == "Simples Nacional" and "não comente" in cnpj.texto_para_o_modelo(r)
+    import contrato_fluxo as cf
+    assert cf.auto_preencher(["regime_tributario"], {"empresa_cnpj": r}, "") == {"regime_tributario": "Simples Nacional"}

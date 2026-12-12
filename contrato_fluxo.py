@@ -95,7 +95,9 @@ def auto_preencher(campos: list[str], ctx: dict[str, Any], phone: str) -> dict[s
     nome = ctx.get("cliente_nome") or p.get("nome") or ""
     fontes = {
         "razao_social": emp.get("razao_social") or p.get("empresa"), "empresa": emp.get("razao_social") or p.get("empresa"),
-        "nome_fantasia": emp.get("nome_fantasia"), "cnpj": doc if len(doc) == 14 else "",
+        "nome_fantasia": emp.get("nome_fantasia"), "regime_tributario": emp.get("regime_tributario"),
+        "regime": emp.get("regime_tributario"), "enquadramento": emp.get("regime_tributario"),
+        "enquadramento_tributario": emp.get("regime_tributario"), "porte": emp.get("porte"), "cnpj": doc if len(doc) == 14 else "",
         "cpf": doc if len(doc) == 11 else "", "cpf_cnpj": doc, "documento": doc,
         "nome": nome, "nome_cliente": nome, "contratante": emp.get("razao_social") or nome, "nome_completo": "",
         "endereco": p.get("endereco"), "endereco_servico": p.get("endereco"), "bairro": p.get("bairro"),

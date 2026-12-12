@@ -448,7 +448,7 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
     if ctx.get("empresa_cnpj"):
         e = ctx["empresa_cnpj"]
         add("Empresa (Receita)", " · ".join(x for x in (e.get("razao_social"), e.get("atividade"), e.get("situacao"),
-                                                       e.get("cidade_da_sede")) if x))
+                                                       e.get("regime_tributario"), e.get("cidade_da_sede")) if x))
     try:
         add("Vista", vista.link_para_equipe(p, os.environ.get("AGENTE_URL_PUBLICA", "") or _URL_BASE["v"]))
     except Exception:
