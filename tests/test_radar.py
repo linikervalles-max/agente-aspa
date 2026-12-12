@@ -52,3 +52,12 @@ def test_greve_anunciada_antes_vale_para_o_dia_citado():
          "de": "2026-12-14", "ate": "2026-12-14", "fonte": "x", "link": ""}
     rel = r.relevantes({"data_desejada": "segunda", "bairro": "Savassi", "cidade": "BH"}, [e], date(2026, 12, 12))
     assert rel and "Quer manter a data" in r.texto_para_o_modelo(rel)
+
+
+def test_sugere_dia_livre_da_profissional_citada():
+    import radar as r
+    e = [{"tipo": "greve", "ate": "2026-12-14"}]
+    assert r.dia_alternativo(e) == "15/12"
+    t = r.texto_profissional(e, "Evelyn Souza")
+    assert "consulte a agenda dela para 15/12" in t and "que a Evelyn também tem livre" in t
+    assert r.texto_profissional(e, "") == ""

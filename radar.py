@@ -233,6 +233,30 @@ def texto_para_o_modelo(evs: list[dict]) -> str:
             "prometa nada por conta própria.")
 
 
+def dia_alternativo(evs: list[dict]) -> str:
+    """Proximo dia util depois do evento (para sugerir com a profissional citada), dd/mm."""
+    try:
+        import expediente
+        d = date.fromisoformat(max(e["ate"] for e in evs)) + timedelta(days=1)
+        while not expediente.dia_util(d):
+            d += timedelta(days=1)
+        return f"{d:%d/%m}"
+    except Exception:
+        return ""
+
+
+def texto_profissional(evs: list[dict], profissional: str) -> str:
+    """Cliente citou uma profissional: consulta UM dia alternativo dela e sugere junto (De 12/12)."""
+    alt = dia_alternativo(evs) if evs and profissional else ""
+    if not alt:
+        return ""
+    nome = profissional.split()[0]
+    return (f" O cliente citou a profissional {nome}: antes de perguntar, consulte a agenda dela para {alt} "
+            f"(consulta_agenda com data {alt} e a profissional) e, se ela estiver livre, sugira na MESMA pergunta: "
+            f"\"Quer manter segunda ou prefere {alt}, que a {nome} também tem livre?\" (use o dia da semana). "
+            "Se não estiver livre, pergunte só se quer manter a data. Não consulte outros dias.")
+
+
 def linhas_para_atendente(evs: list[dict]) -> list[str]:
     return [f"⚠ Alerta para {e['dia'][8:10]}/{e['dia'][5:7]}: {ROTULO[e['tipo']]} — {e['titulo']} ({e['fonte']})"
             + (" · risco de atraso da profissional" if e["tipo"] == "greve" else "") for e in evs[:4]]

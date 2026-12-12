@@ -1124,7 +1124,8 @@ class AgenteAspa:
             log.exception("radar: falha")
             evs = []
         if evs:
-            partes.append(radar.texto_para_o_modelo(evs))
+            prof = (ctx.get("pedido") or {}).get("profissional") or ""
+            partes.append(radar.texto_para_o_modelo(evs) + radar.texto_profissional(evs, prof))
         if self.feriados:
             try:
                 cidade = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or ""
