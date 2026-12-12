@@ -92,3 +92,15 @@ def test_servidor_responde_optout_sem_ia(monkeypatch):
     corpo = {"message": {"type": "text", "text": "Não quero receber"}, "phone": "5531998765432", "context": {}}
     r_ = c.post("/aspa", json=corpo, headers={"Authorization": "Bearer segredo"}).json()
     assert r_["messages"] == [{"text": rp.RESPOSTA_OPTOUT}] and "variable" not in r_
+
+
+def test_lista_pela_planilha_sem_conexao():
+    from datetime import date
+    import reativacao_painel as rp
+    linhas = [("3198887777", {"nome": "Ana", "ultimo_atendimento": "01/10/2026", "locais": ["Residencial, Casa, Rua X, 1, Eldorado, Contagem - MG"]}),
+              ("3133334444", {"nome": "Fixo", "ultimo_atendimento": "01/10/2026"}),
+              ("3197776666", {"nome": "Recente", "ultimo_atendimento": "01/12/2026"}),
+              ("3196665555", {"nome": "Antigo", "ultimo_atendimento": "01/01/2025"})]
+    cand, cont = rp.candidatos_da_planilha(linhas, date(2026, 12, 12))
+    assert [c["nome"] for c in cand] == ["Ana"] and cont["sem_celular"] == 1
+    assert cand[0]["telefone"] == "5531998887777" and cand[0]["unidade"] == "Contagem"

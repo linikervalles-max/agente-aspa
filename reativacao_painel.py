@@ -75,6 +75,78 @@ def texto_da_mensagem(c: dict) -> str:
                          unidade=c.get("unidade") or "")
 
 
+# ------------------------------------------------------------------ lista pela planilha (sem Conexao)
+# Regra da De (12/12): nada de leitura em massa no Conexao. A lista sai da planilha de Clientes
+# importada em /fichas (base_clientes), que ja traz a data do ultimo atendimento.
+CRIAR = """
+CREATE TABLE IF NOT EXISTS reativacao (
+    cliente_id BIGINT PRIMARY KEY, nome TEXT, telefone TEXT, finais TEXT, ultimo DATE, servico TEXT,
+    area_id BIGINT, unidade TEXT, os_status TEXT,
+    situacao TEXT NOT NULL DEFAULT 'pendente',
+    detectado_em TIMESTAMPTZ NOT NULL DEFAULT now(), decidido_em TIMESTAMPTZ, enviado_em TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS reativacao_optout (finais TEXT PRIMARY KEY, em TIMESTAMPTZ NOT NULL DEFAULT now());
+"""
+
+UPSERT_PLANILHA = """
+INSERT INTO reativacao (cliente_id, nome, telefone, finais, ultimo, servico, unidade, os_status)
+VALUES (%(cliente_id)s, %(nome)s, %(telefone)s, %(finais)s, %(ultimo)s, %(servico)s, %(unidade)s, 'planilha')
+ON CONFLICT (cliente_id) DO UPDATE SET
+    nome = EXCLUDED.nome, telefone = EXCLUDED.telefone, finais = EXCLUDED.finais, unidade = EXCLUDED.unidade,
+    ultimo = GREATEST(reativacao.ultimo, EXCLUDED.ultimo), servico = EXCLUDED.servico,
+    situacao = CASE WHEN reativacao.situacao = 'enviado' AND reativacao.enviado_em < now() - interval '90 days'
+                    THEN 'pendente' ELSE reativacao.situacao END
+"""
+
+
+def celular_da_chave(chave: str) -> str:
+    """chave = DDD + 8 ultimos digitos. Celular (comeca com 6-9) volta com o 9 e o 55; fixo = ''."""
+    if len(chave) != 10 or chave[2] not in "6789":
+        return ""
+    return "55" + chave[:2] + "9" + chave[2:]
+
+
+def _data_planilha(t: Any) -> date | None:
+    try:
+        d, m, a = str(t or "").split("/")
+        return date(int(a), int(m), int(d))
+    except ValueError:
+        return None
+
+
+def candidatos_da_planilha(linhas: list[tuple[str, dict]], hoje: date, dias: int = 45, janela: int = 180) -> tuple[list[dict], dict]:
+    """Quem teve o ultimo atendimento entre `janela` e `dias` dias atras. Devolve (candidatos, contagem)."""
+    out, cont = [], {"lidos": len(linhas), "no_prazo": 0, "sem_celular": 0}
+    for chave, d in linhas:
+        ult = _data_planilha(d.get("ultimo_atendimento"))
+        if not ult or not (dias <= (hoje - ult).days <= janela):
+            continue
+        cont["no_prazo"] += 1
+        tel = celular_da_chave(chave)
+        if not tel:
+            cont["sem_celular"] += 1
+            continue
+        locais = " ".join(d.get("locais") or [])
+        out.append({"cliente_id": int(chave), "nome": d.get("nome") or "", "telefone": tel, "finais": tel[-8:],
+                    "ultimo": ult, "servico": (locais.split(",")[0] if locais else "") or d.get("tipo", ""),
+                    "unidade": "Contagem" if "contagem" in locais.lower() else "BH Centro-Sul"})
+    return out, cont
+
+
+def gerar_da_planilha(dias: int | None = None, janela: int | None = None, hoje: date | None = None) -> dict:
+    dias = int(os.environ.get("REATIVACAO_DIAS", "45") or 45) if dias is None else dias
+    janela = int(os.environ.get("REATIVACAO_JANELA", "180") or 180) if janela is None else janela
+    with _con() as con:
+        if not _tem_tabela(con, "base_clientes"):
+            return {"erro": "a planilha de Clientes ainda não foi importada em /fichas"}
+        linhas = con.execute("SELECT chave, dados FROM base_clientes").fetchall()
+        cand, cont = candidatos_da_planilha(linhas, hoje or date.today(), dias, janela)
+        con.execute(CRIAR)
+        for c in cand:
+            con.execute(UPSERT_PLANILHA, c)
+    return {**cont, "candidatos": len(cand), "dias": dias, "janela": janela}
+
+
 # ------------------------------------------------------------------ banco
 _FUTURO = """NOT EXISTS (SELECT 1 FROM conexao_agenda a WHERE a.cliente_id = r.cliente_id AND a.data >= CURRENT_DATE)"""
 

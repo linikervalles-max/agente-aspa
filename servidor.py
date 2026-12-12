@@ -912,9 +912,10 @@ def reativacao(request: Request, ver: str = "pendente", ok: str = "") -> HTMLRes
         (f"<b>{html.escape(n)} ({cont.get(k, 0)})</b>" if k == ver else
          f"<a href='/reativacao?ver={k}'>{html.escape(n)} ({cont.get(k, 0)})</a>") for k, n in _SITUACOES.items())
     aviso = f"<p style='background:#e5f4e4;padding:8px'>{html.escape(ok)}</p>" if ok else ""
-    lidos = (f"<p><small>Dias do Conexão já conferidos: {dias.get('lidos') or 0}"
-             + (f" (de {dias['de']:%d/%m/%Y} a {dias['ate']:%d/%m/%Y})" if dias.get("de") else "")
-             + ". Clientes com atendimento marcado não aparecem.</small></p>")
+    lidos = ("<form method=post action='/reativacao?ver=pendente'><p><button name=acao value=planilha>"
+             "Atualizar a lista pela planilha de Clientes</button> <small>Usa a planilha importada em /fichas "
+             "(último atendimento entre 45 e 180 dias). Nada é lido do Conexão. Para dados novos, importe uma planilha "
+             "nova em /fichas antes.</small></p></form>")
     exemplo = ""
     if linhas:
         exemplo = ("<details><summary>Como a mensagem fica (1º da lista)</summary><pre style='white-space:pre-wrap'>"
@@ -952,6 +953,11 @@ async def reativacao_decidir(request: Request, ver: str = "pendente"):
     form = parse_qs((await request.body()).decode())
     acao = (form.get("acao") or [""])[0]
     ids = [int(x) for x in form.get("id") or [] if x.isdigit()]
+    if acao == "planilha":
+        r = await run_in_threadpool(reativacao_painel.gerar_da_planilha)
+        msg = r.get("erro") or (f"Lista atualizada: {r['candidatos']} clientes com último atendimento entre {r['dias']} e "
+                                f"{r['janela']} dias ({r['sem_celular']} sem celular ficaram de fora).")
+        return RedirectResponse(f"/reativacao?ver={ver}&ok={quote(msg)}", status_code=303)
     if acao == "enviado":
         n = await run_in_threadpool(reativacao_painel.marcar_enviados)
         msg = f"{n} marcados como enviados. Eles só voltam para a lista depois de 90 dias."
