@@ -39,3 +39,22 @@ def test_sem_aviso_repetido_se_a_mari_ja_disse(monkeypatch):
     cli = ClienteFalso([decisao(["Como é fora do horário comercial, a equipe avalia na segunda."], destino="orcamento")])
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("quero orçamento"))
     assert len(out["messages"]) == 1
+
+
+def test_primeira_conversa_real_regina():
+    import agente
+    assert agente.PROMESSA_DE_RETORNO.search("Vou montar o orçamento da diária de 8h e te mando aqui, Regina.")
+    assert agente.PROMESSA_DE_RETORNO.search("Para segunda, 14/12, a equipe confirma o horário de manhã.")
+    hist = [{"de": "agente", "texto": "A diária de 8h fica R$ 290, para espaços de até 110 m². Qual o tamanho do imóvel?"}]
+    assert agente._sem_preco_repetido(["Para 80 m², a diária de 8h de R$ 290 atende bem. Qual dia fica melhor para você?"],
+                                      hist) == ["Qual dia fica melhor para você?"]
+    assert agente._sem_preco_repetido(["A diária de 6h fica R$ 245."], hist) == ["A diária de 6h fica R$ 245."]
+
+
+def test_promessa_sem_pergunta_transfere_com_quadro():
+    from tests.test_agente import ClienteFalso, corpo, decisao
+    from agente import AgenteAspa
+    cli = ClienteFalso([decisao(["Vou montar o orçamento da diária de 8h e te mando aqui, Regina.",
+                                 "Para segunda, 14/12, a equipe confirma o horário de manhã."], servico="residencial")])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Rua Flórida, 202/1000"))
+    assert out.get("variable") == "orcamento" and "RESUMO" in out.get("summary", "")

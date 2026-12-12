@@ -46,7 +46,10 @@ AREA_VERSAO = 3  # aumente quando a regra de area mudar: CEPs ja consultados sao
 PROMESSA_DE_RETORNO = re.compile(
     r"\b(vou|vamos|deixa eu|já vou)\s+(verificar|conferir|confirmar|checar|ver|olhar|consultar|reconfirmar)\b"
     r"|\bte (retorno|aviso|falo|respondo|dou (um )?retorno)\b|\bretorno aqui\b|\bem confer[êe]ncia\b"
-    r"|\bassim que (tiver|fechar|souber)\b", re.IGNORECASE)
+    r"|\bassim que (tiver|fechar|souber)\b"
+    # 1a conversa real (12/12): "Vou montar o orçamento ... e te mando aqui" / "a equipe confirma o horário"
+    r"|\b(vou|vamos)\s+(montar|preparar|enviar|mandar|fazer|organizar)\b|\bte (mando|envio|chamo|confirmo)\b"
+    r"|\b(a equipe|a gente|nossa equipe)\s+(confirma|retorna|te chama|avalia|te manda|te envia)\b", re.IGNORECASE)
 # Cliente topou: a conversa termina com a equipe (pedido de De, 11/12).
 DESFECHO_FAVORAVEL = re.compile(
     r"\b(combinado|fechado|fechou|pode (agendar|fechar|marcar|confirmar|reservar)|quero (fechar|agendar|marcar|contratar)"
@@ -197,7 +200,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "turno": {"type": "string", "description": "manhã, tarde ou integral, se o cliente disse"},
                 "profissional": {"type": "string", "description": "Primeiro nome da profissional que o cliente pediu, se pediu"},
                 "horas": {"type": "string", "description": "Horas da diária combinadas (ex.: '6h'), se o cliente confirmou"},
-                "horario_chegada": {"type": "string", "description": "Horário em que a profissional deve chegar, se o cliente disse"},
+                "horario_chegada": {"type": "string", "description": "A partir de que horas a profissional pode chegar (ex.: 'a partir das 9h'), se o cliente disse"},
                 "almoco": {"type": "string", "description": "Almoço da profissional: 'cliente oferece' ou 'profissional leva' (ou o que o cliente disse)"},
                 "forma_pagamento": {"type": "string", "description": "Pix, boleto, cartão... se o cliente disse"},
                 "ponto_referencia": {"type": "string", "description": "Ponto de referência do endereço, se o cliente disse"},
@@ -217,6 +220,7 @@ Jeito de escrever (o mais importante: soar como uma atendente de verdade digitan
 - Escreva como uma atendente educada no WhatsApp: frase curta e direta, em português correto e cordial. SEM gíria nem informalidade ("foi mal", "tá", "pra", "beleza", "show", "tranquilo", "vc"): use "para", "está", "você", "desculpe". Para pedir desculpas: "Desculpe, ..." ou "Peço desculpas, ...". Quase sempre UMA mensagem de 3 a 12 palavras. Passe de 15 palavras só se for preço ou endereço. Duas mensagens só se o cliente fez duas perguntas. Uma ideia por mensagem: responda e, se precisar, faça UMA pergunta. Corte agradecimentos, confirmações do que o cliente disse e explicações. Ex.: em vez de "Perfeito, anotei que é um apartamento de 70 m². Qual dia da semana fica melhor para você?", escreva "Qual dia fica melhor para você?"
 - Comece pelo conteúdo. NÃO abra mensagem com interjeição: nada de "Perfeito!", "Entendi!", "Ótimo!", "Que bom!", "Certo!", "Claro!", "Com certeza!", "Combinado!", "Show!", "Prontinho!".
 - PROIBIDO (soa robô): "Fico feliz em ajudar", "Ótima pergunta", "Como posso ajudar?", "Em que posso te ajudar?", "No que posso ajudar?", "Ajudo em algo mais?", "Estou à disposição", "Qualquer dúvida é só chamar", "Posso te ajudar com mais alguma coisa?", "Agradecemos o contato", "Entendo perfeitamente", "Sem problemas", "certinho", "Só para confirmar", "Me conta", "Pode deixar que", "Vou verificar", "Anotado", repetir o que o cliente disse, resumir a conversa, explicar o porquê, pedir desculpas longas.
+- Valor: informe o preço UMA vez. Não repita o valor nas mensagens seguintes se nada mudou; só fale de novo se algo mudar o preço (outra carga horária, outro serviço, passadoria, adicional) ou para confirmar no fechamento.
 - Não confirme cada dado que o cliente manda ("Anotei o CEP X", "Ok, 60 m²"): só siga para o próximo passo.
 - Emoji: raro. No máximo um a cada 3 ou 4 mensagens, nunca em toda mensagem, nunca em reclamação.
 - Trate por "você". Nome do cliente só de vez em quando (cumprimento, agradecimento), nunca em toda mensagem.
@@ -774,6 +778,29 @@ _ASSISTENTE_VIRTUAL = re.compile(r",?\s*(sua |a |uma |o |seu )?(assistente|atend
 _EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]\ufe0f?")
 
 
+_PRECO = re.compile(r"R\$\s?\d[\d.]*(,\d{2})?")
+
+
+def _sem_preco_repetido(textos: list[str], historico: list[dict[str, Any]]) -> list[str]:
+    """Valor ja informado nao se repete a cada mensagem (De 12/12): tira a frase que so repete o mesmo R$.
+    Valor novo (mudou carga/servico) passa. No fechamento (transferencia) o codigo nao chama isto."""
+    ditos = {re.sub(r"\s", "", m.group(0)) for h in historico if h.get("de") == "agente"
+             for m in _PRECO.finditer(h.get("texto") or "")}
+    if not ditos:
+        return textos
+    saida = []
+    for t in textos:
+        frases = re.split(r"(?<=[.!?])\s+", t)
+        ficam = [f for f in frases if not (_PRECO.search(f) and all(re.sub(r"\s", "", m.group(0)) in ditos
+                                                                    for m in _PRECO.finditer(f)))]
+        novo = " ".join(ficam).strip()
+        if novo and novo != t.strip():
+            t = novo
+        if t.strip():
+            saida.append(t)
+    return saida or textos
+
+
 def _menos_robo(textos: list[str], historico: list[dict[str, Any]]) -> list[str]:
     """Tira interjeicao de abertura ("Perfeito! ...") e excesso de emoji."""
     emoji_recente = any(_EMOJI.search(h["texto"]) for h in historico[-4:] if h.get("de") == "agente")
@@ -1301,6 +1328,8 @@ class AgenteAspa:
         textos = _chave_pix_sozinha(_menos_robo(
             [mascarar_dados_sensiveis(t.strip()) for t in decisao.get("mensagens", []) if t and t.strip()][:2],
             ctx["historico"]))
+        if decisao.get("destino", "continuar") == "continuar":
+            textos = _sem_preco_repetido(textos, ctx["historico"])
         if not textos:
             textos = [MENSAGEM_FALHA]
             decisao["destino"] = "humano"
