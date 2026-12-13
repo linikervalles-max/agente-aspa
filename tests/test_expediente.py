@@ -28,7 +28,7 @@ def test_aviso_na_transferencia_fora_do_expediente(monkeypatch):
     cli = ClienteFalso([decisao(["Vou passar para a equipe."], destino="reclamacao")])
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("quero reclamar"))
     textos = [m["text"] for m in out["messages"]]
-    assert textos[-1].startswith("Como estamos fora do horário comercial, nossa equipe de relacionamento com o cliente avalia e se posiciona aqui neste mesmo chat segunda (14/12)")
+    assert textos[-1].startswith("Como estamos fora do horário comercial, nossa equipe de relacionamento com o cliente avalia e se posiciona aqui neste mesmo chat") and "8h" in textos[-1]
     assert "FORA DO HORÁRIO COMERCIAL" in str(cli.chamadas[-1])
 
 

@@ -130,8 +130,27 @@ def _noticias(tipo: str, bairros_conhecidos: list[str], http=httpx) -> list[dict
             if ate < hoje:
                 continue
             out.append({"tipo": tipo, "titulo": titulo[:200], "cidades": cidades, "bairros": bairros[:30],
-                        "de": de.isoformat(), "ate": ate.isoformat(),
+                        "de": de.isoformat(), "ate": ate.isoformat(), "_pub": pub.isoformat(),
+                        "_cancela": bool(CANCELADO.search(texto)),
                         "fonte": "Google Notícias", "link": item.findtext("link") or ""})
+    return _sem_cancelados(out)
+
+
+CANCELADO = re.compile(r"suspens|suspend|cancelad|cancela|adiad|desmarcad|encerrad|fim da greve|acordo|revogad|"
+                       r"n[aã]o (vai|haver[aá]|ter[aá]) greve|volta(m)? a circular", re.I)
+
+
+def _sem_cancelados(evs: list[dict]) -> list[dict]:
+    """Noticia mais nova dizendo que foi suspensa/cancelada anula as anteriores da mesma cidade (ex.: greve de
+    onibus de BH em 14/12/2026, suspensa em 13/12). A propria noticia de suspensao nunca vira alerta."""
+    canc = [e for e in evs if e.get("_cancela")]
+    out = []
+    for e in evs:
+        if e.get("_cancela"):
+            continue
+        if any(c["_pub"] >= e["_pub"] and set(c["cidades"]) & set(e["cidades"]) for c in canc):
+            continue
+        out.append({k: v for k, v in e.items() if not k.startswith("_")})
     return out
 
 

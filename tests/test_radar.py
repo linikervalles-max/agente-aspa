@@ -61,3 +61,17 @@ def test_sugere_dia_livre_da_profissional_citada():
     t = r.texto_profissional(e, "Evelyn Souza")
     assert "consulte a agenda dela para 15/12" in t and "que a Evelyn também tem livre" in t and "trocar de prestadora" in t
     assert r.texto_profissional(e, "") == ""
+
+
+def test_greve_suspensa_anula_alerta():
+    rss = b"""<?xml version="1.0"?><rss><channel>
+<item><title>Greve geral de onibus em BH esta mantida para segunda (14/12)</title><description>x</description>
+<pubDate>Sat, 12 Dec 2026 12:00:00 GMT</pubDate><link>https://x/1</link></item>
+<item><title>Greve de onibus prevista para esta segunda (14) e suspensa em Belo Horizonte</title><description>x</description>
+<pubDate>Sun, 13 Dec 2026 15:00:00 GMT</pubDate><link>https://x/2</link></item></channel></rss>"""
+
+    class H:
+        def get(self, url, timeout=None, params=None):
+            return SimpleNamespace(raise_for_status=lambda: None, content=rss)
+    import radar as r
+    assert r._noticias("greve", [], http=H()) == []
