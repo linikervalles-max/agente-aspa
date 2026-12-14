@@ -106,3 +106,32 @@ def test_prestadora_nao_usa_ficha():
     ag = AgenteAspa(cliente=Modelo(), documento="doc", verificar_area=lambda c: {}, clima=None, mapas=lambda *a: "",
                     fichas=Fichas())
     ag.processar({"message": {"type": "text", "text": "oi"}, "phone": "5531999990000", "context": None, "_publico": "prestadora"})
+
+
+def test_ultimas_mensagens_pega_o_fim_da_conversa_mais_recente():
+    agora = 1_800_000_000
+    velha = [{"content": "antiga", "timestamp": (agora - 30 * 86400) * 1000, "author": "customer"}]
+    nova = [{"content": "Olá, Priscila! A Daniela pode ir segunda às 12h?", "timestamp": (agora - 2 * 86400) * 1000, "author": "account"},
+            {"content": "", "timestamp": (agora - 86400) * 1000, "author": "account"}]
+    r = fichas.ultimas_mensagens([velha, nova], agora=agora)
+    assert [m["de"] for m in r] == ["equipe"] and "Daniela" in r[0]["texto"] and r[0]["quando"]
+    assert fichas.ultimas_mensagens([velha], agora=agora) == []
+
+
+def test_cliente_respondendo_a_equipe_nao_recomeca_do_zero():
+    class Fichas:
+        def ficha_do_telefone(self, phone):
+            return {}
+
+        def recentes_do_telefone(self, phone):
+            return [{"de": "equipe", "quando": "12/12 14:41", "texto": "A profissional Daniela pode ir segunda às 12h?"}]
+    modelo = Modelo()
+    ag = AgenteAspa(cliente=modelo, documento="doc", verificar_area=lambda c: {}, clima=None, mapas=lambda *a: "",
+                    fichas=Fichas())
+    r = ag.processar({"message": {"type": "text", "text": "Sim"}, "phone": "5531999990000", "context": None})
+    texto = json.dumps(modelo.chamadas[0]["messages"], ensure_ascii=False)
+    assert "MENSAGENS RECENTES" in texto and "Daniela" in texto and "RESPONDENDO" in texto
+    from agente import quadro_resumo
+    assert "Respondendo à nossa mensagem" in quadro_resumo(r["context"] if isinstance(r["context"], dict) else
+                                                           __import__("agente").ler_contexto(r["context"], "5531999990000"),
+                                                           "alteracao_data", "5531999990000")

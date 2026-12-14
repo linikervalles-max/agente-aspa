@@ -393,3 +393,53 @@ def atualizar_telefone(telefone: str) -> None:
             log.exception("fichas: falha ao atualizar")
 
     threading.Thread(target=rodar, daemon=True).start()
+
+
+# ---------- mensagens recentes do chat (a equipe falou antes deste atendimento) ----------
+# Caso Priscila (14/12): a atendente perguntou na sexta se a profissional podia ir na segunda,
+# concluiu o atendimento e hoje a cliente respondeu "Sim". A Mari comecou do zero.
+# Aqui o agente le o fim do ultimo historico que o Aspa mandou na conclusao (webhook /aspa/historico).
+DIAS_RECENTES = float(os.environ.get("AGENTE_DIAS_RECENTES", "7"))
+_AUTOR_CLIENTE = ("customer", "contact")
+
+
+def ultimas_mensagens(conversas: list[list[dict[str, Any]]], agora: float | None = None,
+                      dias: float = DIAS_RECENTES, maximo: int = 6) -> list[dict[str, str]]:
+    """Fim da conversa mais recente, se a ultima mensagem tem ate `dias` dias. Sem nada pessoal alem do texto."""
+    agora = agora or time.time()
+    melhor: list[dict[str, Any]] = []
+    for c in conversas:
+        msgs = [m for m in c if isinstance(m.get("content") or m.get("text"), str) and (m.get("content") or m.get("text")).strip()]
+        if msgs and (not melhor or max(map(_ts, msgs)) > max(map(_ts, melhor))):
+            melhor = msgs
+    if not melhor:
+        return []
+    melhor = sorted(melhor, key=_ts)
+    ultima = _ts(melhor[-1])
+    if not ultima or agora - ultima > dias * 86400:
+        return []
+    out = []
+    for m in melhor[-maximo:]:
+        t = _ts(m)
+        quando = time.strftime("%d/%m %H:%M", time.gmtime(t - 3 * 3600)) if t else ""
+        texto = (m.get("content") or m.get("text") or "").strip()
+        out.append({"de": "cliente" if (m.get("author") or "") in _AUTOR_CLIENTE else "equipe",
+                    "quando": quando, "texto": texto[:500]})
+    return out
+
+
+def recentes_do_telefone(telefone: str) -> list[dict[str, str]]:
+    """Fim do ultimo atendimento concluido deste numero (ate DIAS_RECENTES dias)."""
+    import registro
+    if not registro.ligado() or not chave(telefone):
+        return []
+    k = chave(telefone)
+    try:
+        with registro._conectar() as con:  # noqa: SLF001
+            rows = con.execute("SELECT phone, payload FROM historicos WHERE right(regexp_replace(phone, '\\D', '', 'g'), 8) = %s "
+                               "AND recebido > now() - make_interval(days => %s) ORDER BY id DESC LIMIT 3",
+                               (k[-8:], int(DIAS_RECENTES) + 1)).fetchall()
+    except Exception:
+        log.exception("fichas: falha ao ler mensagens recentes")
+        return []
+    return ultimas_mensagens([_mensagens_do_payload(p) for ph, p in rows if chave(ph) == k])

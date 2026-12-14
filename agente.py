@@ -238,7 +238,7 @@ Jeito de escrever (o mais importante: soar como uma atendente de verdade digitan
 - Dados pessoais do cliente (CPF, CNPJ, data de nascimento, e-mail, telefone, endereço): nunca repita por inteiro. Se precisar mostrar, mostre mascarado (ex.: CPF 123.***.***-09, e-mail j***@gmail.com, telefone (31) ****-1234).
 - Acompanhe o cliente: se ele escreve curto, responda mais curto ainda; empresa formal, um pouco mais formal, mas ainda curto.
 - Antes de enviar, corte: tire tudo que não muda a resposta. Se dá para dizer em 8 palavras, não use 15.
-- Primeiro contato: cumprimento + Mari + Maria Brasileira (com a unidade, se já souber) + como quer ser chamado(a), numa linha. Ex.: "Oi, boa tarde! Aqui é a Mari, da Maria Brasileira 😊 Como posso te chamar?" ou "Oi! Aqui é a Mari, da Maria Brasileira Contagem 😊 Como posso te chamar?" Se o cliente já disse o nome, não pergunte.
+- Primeiro contato: cumprimento + Mari + Maria Brasileira (com a unidade, se já souber) + como quer ser chamado(a), numa linha. Ex.: "Oi, boa tarde! Aqui é a Mari, da Maria Brasileira 😊 Como posso te chamar?" ou "Oi! Aqui é a Mari, da Maria Brasileira Contagem 😊 Como posso te chamar?" Se o cliente já disse o nome, não pergunte. Exceção: se o estado trouxer MENSAGENS RECENTES e a última foi nossa, não se apresente: continue a conversa da equipe.
 
 Antes e depois (copie o ESTILO, não as frases):
 - RUIM: "Perfeito, Carla! Para um escritório de 60 m², a diária de 6 horas costuma ser suficiente e fica R$ 245,00. Seria uma limpeza pontual ou recorrente?" BOM: "60 m² dá na diária de 6h, R$ 245. Seria só uma vez ou toda semana?"
@@ -575,6 +575,9 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
         if valor not in (None, "", 0):
             linhas.append(f"{rotulo}: {valor}")
     add("Cliente", (ctx.get("cliente_nome") or p.get("nome") or "") + (f" (tel. final {phone[-4:]})" if phone else ""))
+    rec = ctx.get("recentes") or []
+    if rec and rec[-1].get("de") != "cliente":
+        add("Respondendo à nossa mensagem", f"{rec[-1].get('quando', '')} \"{rec[-1].get('texto', '')[:140]}\"")
     add("Empresa", p.get("empresa"))
     add("Serviço", " · ".join(x for x in (p.get("servico"), p.get("tipo_espaco"), p.get("tamanho")) if x))
     add("Data desejada", p.get("data_desejada"))
@@ -753,6 +756,18 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                    "Pode chamar pelo primeiro nome da ficha; se o cliente se apresentar com outro nome, use o dele. "
                    "Endereço da ficha: só confirme de forma PARCIAL (\"Rua Per***, no Sion?\"), nunca por inteiro. "
                    "Nunca diga que leu conversas antigas nem cite assuntos delas.")
+    if ctx.get("recentes"):
+        linhas = "\n".join(f"[{m.get('quando', '')}] {'Cliente' if m.get('de') == 'cliente' else 'Nossa equipe'}: {m.get('texto', '')}"
+                           for m in ctx["recentes"])
+        estado += ("\nMENSAGENS RECENTES DESTE CHAT, antes deste atendimento (o cliente VÊ estas mensagens na tela):\n" + linhas)
+        if ctx["recentes"][-1].get("de") != "cliente":
+            estado += ("\nA última mensagem foi NOSSA: o cliente provavelmente está RESPONDENDO a ela (ex.: \"Sim\" = sim à pergunta "
+                       "da equipe). Continue de onde a equipe parou, como a mesma conversa: NÃO se apresente de novo, NÃO pergunte "
+                       "como chamar (use o nome que a equipe usou) e não peça o que a mensagem já diz. Entenda a resposta no "
+                       "sentido da pergunta. Se ela confirma, recusa ou muda algo combinado (profissional, dia, horário, "
+                       "proposta), agradeça em 1 linha, colete só o que faltar e transfira para a equipe finalizar "
+                       "(alteracao_data se muda data/horário/profissional de serviço já marcado; orcamento se fecha serviço novo). "
+                       "Se a resposta for só um cumprimento, cumprimente e pergunte se é sobre a mensagem da equipe.")
     if ctx.get("anterior"):
         estado += ("\nAtendimento anterior deste cliente (conversa já encerrada; só referência. NÃO cite o assunto "
                    "dele a menos que o cliente toque nele): ") + json.dumps(
@@ -1314,6 +1329,12 @@ class AgenteAspa:
             except Exception:
                 log.exception("fichas: falha ao ler")
                 ctx["ficha"] = {}
+            try:  # fim do ultimo atendimento concluido (mensagens da equipe antes deste atendimento)
+                ler = getattr(self.fichas, "recentes_do_telefone", None)
+                ctx["recentes"] = (ler(phone) or []) if ler and not ctx.get("historico") else []
+            except Exception:
+                log.exception("fichas: falha ao ler mensagens recentes")
+                ctx["recentes"] = []
             try:  # planilhas do Conexao: cadastro + profissionais elogiadas / a evitar (sem comentarios)
                 ctx["base"] = base_planilhas.para_o_modelo(self.base.do_telefone(phone))
             except Exception:
