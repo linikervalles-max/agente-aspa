@@ -635,7 +635,7 @@ def _html_volume(v: dict) -> str:
     barras = ("<h3>Conversas por dia (30 dias)</h3><table>" + "".join(
         f"<tr><td style='width:90px'>{d[8:10]}/{d[5:7]}</td><td><div style='background:#1a6b35;height:12px;"
         f"width:{max(2, int(300 * n / maior))}px;display:inline-block'></div> {n}</td></tr>" for d, n in dias) + "</table>") if dias else ""
-    nota = ("<p><small>Resolvida pelo agente = sem transferência e parada há mais de 12 h. Conversa = cada atendimento "
+    nota = ("<p><small>Resolvida pelo agente = sem transferência e parada há mais de 12 h, ou orçamento em que o cliente fechou com o agente (só passou para finalizar). Conversa = cada atendimento "
             "(um novo começa após transferência ou 12 h parada). Horário de Brasília.</small></p>")
     return tabela + nota + tab_dest + barras
 

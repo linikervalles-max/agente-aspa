@@ -48,3 +48,13 @@ def test_checklist_primeiro_atendimento():
     assert "perfil de profissional que gosta" not in falta and "grau de sujidade" in falta and "como conheceu a Maria Brasileira" in falta
     q = agente.quadro_resumo(ctx, "orcamento", "5531999990000")
     assert "Checklist de 1º atendimento: FALTOU" in q
+
+
+def test_cliente_fechou_marca_no_quadro():
+    ctx = {"pedido": {"servico": "residencial"}, "historico": [{"de": "cliente", "texto": "Pode agendar"}]}
+    assert agente.cliente_fechou(ctx)
+    assert agente.MARCA_FECHOU in agente.quadro_resumo(ctx, "orcamento", "")
+    assert agente.MARCA_FECHOU not in agente.quadro_resumo({"pedido": {}, "historico": []}, "orcamento", "")
+    assert agente.MARCA_FECHOU not in agente.quadro_resumo(ctx, "reclamacao", "")
+    import registro
+    assert "Cliente fechou com o agente" in registro.FECHOU

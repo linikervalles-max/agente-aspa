@@ -208,9 +208,14 @@ def zerar_volume() -> str:
     return valor
 
 
+# orcamento em que o cliente contratou com o agente: so passa para finalizar, conta como resolvida (De 14/12)
+FECHOU = "destino = 'orcamento' AND resumo LIKE '%%Cliente fechou com o agente%%'"
+
+
 def volume(horas_parada: int = 12) -> dict[str, Any]:
     """Volumetria por periodo: conversas, clientes, mensagens e o que o agente resolveu x passou para a equipe.
-    Resolvida pelo agente = sem transferencia e parada ha mais de `horas_parada` horas."""
+    Resolvida pelo agente = sem transferencia e parada ha mais de `horas_parada` horas, OU orcamento em que o
+    cliente contratou (o quadro traz a marca "Cliente fechou com o agente")."""
     if not ligado():
         return {}
     _garantir_tabela()
@@ -221,8 +226,8 @@ def volume(horas_parada: int = 12) -> dict[str, Any]:
             desde = f"GREATEST({periodo}, %(zero)s::timestamptz)"
             c = con.execute(
                 f"SELECT count(*), count(DISTINCT phone), "
-                f"count(*) FILTER (WHERE destino <> ''), "
-                f"count(*) FILTER (WHERE destino = '' AND atualizado < now() - make_interval(hours => %(h)s)), "
+                f"count(*) FILTER (WHERE destino <> '' AND NOT ({FECHOU})), "
+                f"count(*) FILTER (WHERE (destino = '' AND atualizado < now() - make_interval(hours => %(h)s)) OR ({FECHOU})), "
                 f"count(*) FILTER (WHERE destino = '' AND atualizado >= now() - make_interval(hours => %(h)s)) "
                 f"FROM conversas WHERE inicio >= {desde}", {"h": horas_parada, "zero": zero}).fetchone()
             m = con.execute(

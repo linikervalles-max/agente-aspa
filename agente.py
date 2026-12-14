@@ -102,8 +102,9 @@ ESQUEMA_DECISAO: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "required": ["mensagens", "destino", "resumo_para_equipe", "pedido", "consulta_mapa", "consulta_cobranca",
-                 "consulta_agenda", "analise_foto"],
+                 "consulta_agenda", "analise_foto", "cliente_fechou"],
     "properties": {
+        "cliente_fechou": {"type": "boolean", "description": "true se nesta conversa o cliente confirmou que quer contratar/agendar (topou valor e data); false se só pediu orçamento ou ainda está decidindo"},
         "mensagens": {
             "type": "array",
             "description": "Mensagens a enviar ao cliente agora. Quase sempre 1; no máximo 2. Cada uma com 3 a 12 palavras, como alguém digitando rápido no WhatsApp.",
@@ -553,6 +554,17 @@ def _norm_arquivo(nome: str) -> str:
 _URL_BASE = {"v": ""}  # endereco publico deste servidor, visto na ultima chamada do Aspa
 
 
+MARCA_FECHOU = "✅ Cliente fechou com o agente: só finalizar o agendamento."
+
+
+def cliente_fechou(ctx: dict[str, Any]) -> bool:
+    """Conversa de orcamento em que o cliente contratou (De 14/12: conta como resolvida pelo agente)."""
+    if ctx.get("cliente_fechou") or (ctx.get("contrato") or {}).get("etapa") == "enviado":
+        return True
+    falas = [h.get("texto", "") for h in ctx.get("historico") or [] if h.get("de") == "cliente"][-3:]
+    return any(DESFECHO_FAVORAVEL.search(f) for f in falas)
+
+
 def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
     """Quadro curto para a atendente (nunca vai ao cliente): o que foi coletado e o que fazer."""
     p = ctx.get("pedido") or {}
@@ -603,6 +615,8 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
         linhas += radar.linhas_para_atendente(radar.relevantes(p)) if radar.ligado() else []
     except Exception:
         log.exception("radar: falha no quadro")
+    if destino == "orcamento" and cliente_fechou(ctx):
+        linhas.append(MARCA_FECHOU)
     add("Resumo", ctx.get("resumo_para_equipe"))
     for i, ficha in enumerate(ctx.get("analises_foto") or [], 1):
         add(f"Análise da foto {i} (estimativa, conferir)", ficha)
@@ -1499,6 +1513,8 @@ class AgenteAspa:
                 saida["messages"].append({"text": aviso})
                 ctx["historico"].append({"de": "agente", "texto": aviso})
             ctx["aviso_expediente"] = True
+        if decisao.get("cliente_fechou"):
+            ctx["cliente_fechou"] = True
         if destino in DESTINOS:
             ctx["resumo_para_equipe"] = decisao.get("resumo_para_equipe", "")
             ctx["transferido"] = destino
