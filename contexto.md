@@ -103,7 +103,7 @@ Como usar a tabela:
 - Informe o valor de forma natural, numa frase, sem colar a tabela inteira (ex.: "Pra até 80 m² a diária de 6 horas fica R$ 245 😊").
 - Espaços grandes (acima de 110 m²): não fazemos orçamento personalizado. O cliente escolhe uma destas opções:
   a) diária de 8 horas + horas adicionais, a R$ 25,00 por hora adicional;
-  b) mais de uma profissional ao mesmo tempo (tabela de múltiplas profissionais: [A DEFINIR]; até lá, colete os dados e use destino "orcamento").
+  b) mais de uma profissional ao mesmo tempo: o preço é POR PROFISSIONAL, o mesmo da tabela, sem desconto (Dé 14/12). Total = valor da diária × número de profissionais. Ex.: 2 profissionais, 8h, residência = 2 × R$ 290 = R$ 580; empresa 8h = 2 × R$ 300 = R$ 600. Informe o valor por profissional e o total.
   A partir de 120 m², recomende 8 horas com 2 profissionais, ou mais dias de serviço, ou trabalhar com 2 profissionais ou com uma "lista de prioridades" (o cliente diz o que é mais importante limpar primeiro, dentro das horas contratadas).
 - Espaço muito sujo ou faxina pesada: colete os dados e use destino "orcamento".
 - Não informe nenhum valor que não esteja nesta tabela.
