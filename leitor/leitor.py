@@ -295,6 +295,17 @@ class _Pagina(BaseHTTPRequestHandler):
                      f"Pos-servico, dia {r.get('data')}: {r.get('clientes')} clientes atendidos com telefone. "
                      "A lista fica no painel /pos-servico do agente.")
             self._enviar(200, texto.encode(), "text/plain; charset=utf-8")
+        elif self.path.split("?")[0] == "/testar-eoc" and ok:
+            # teste pedido por De (14/12): marca o check EOC de UM cliente em Previstos (?cliente=Nome&so_conferir=1)
+            from urllib.parse import parse_qs, urlsplit
+            from conexao import testar_eoc
+            q = parse_qs(urlsplit(self.path).query)
+            cliente = (q.get("cliente") or [""])[0].strip()
+            if len(cliente) < 4:
+                self._enviar(400, "Informe ?cliente=Nome do cliente".encode(), "text/plain; charset=utf-8")
+            else:
+                r = testar_eoc(cliente, clicar=not (q.get("so_conferir") or [""])[0])
+                self._enviar(200, json.dumps(r, ensure_ascii=False, indent=1, default=str).encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/tentar-login" and ok and _ROTINA:
             self._enviar(200, _ROTINA.liberar_login().encode(), "text/plain; charset=utf-8")
         elif not ok:

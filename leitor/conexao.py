@@ -54,12 +54,26 @@ class Conexao:
         self.login_rede: list[str] = []
         self.reg = Registro()
         self.browser = self.contexto = self.pagina = None
+        # excecao UNICA a trava (De, 14/12): durante o clique no check EOC deixa sair 1 gravacao em order_service(s)
+        self.liberar_eoc = False
+        self.escritas: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------ trava
     def _rota(self, route: Any) -> None:
         req = route.request
         if API.search(req.url) and req.headers.get("authorization"):
             self._auth = req.headers["authorization"]  # so em memoria, nunca gravado
+        if (self.liberar_eoc and not self.escritas and API.search(req.url) and req.method.upper() in ("POST", "PUT", "PATCH")
+                and "order_service" in req.url):
+            corpo = None
+            try:
+                corpo = req.post_data_json
+            except Exception:
+                corpo = (req.post_data or "")[:0]
+            self.escritas.append({"metodo": req.method, "caminho": caminho_mascarado(req.url), "corpo": forma(corpo),
+                                  "corpo_bruto_chaves": _chaves_e_bool(corpo)})
+            route.continue_()
+            return
         if pode_passar(req.method, req.url, self.em_login):
             route.continue_()
             return
@@ -360,3 +374,106 @@ def descobrir(conexao: Conexao) -> Registro:
 def resumo_json(reg: Registro) -> str:
     return json.dumps({"eventos": reg.eventos, "bloqueadas": reg.bloqueadas, "respostas": reg.respostas},
                       ensure_ascii=False, default=str)
+
+
+def _chaves_e_bool(v: Any, nivel: int = 0) -> Any:
+    """Corpo da gravacao sem dados pessoais: chaves, e o valor so quando e booleano/numero/curto sem letras."""
+    if nivel > 5:
+        return "..."
+    if isinstance(v, dict):
+        return {k: _chaves_e_bool(x, nivel + 1) for k, x in list(v.items())[:30]}
+    if isinstance(v, list):
+        return [_chaves_e_bool(x, nivel + 1) for x in v[:3]]
+    if isinstance(v, (bool, int, float)) or v is None:
+        return v
+    if isinstance(v, str) and len(v) <= 12 and not re.search(r"[A-Za-zÀ-ú]{4,}", v):
+        return v
+    return f"texto({len(v)})" if isinstance(v, str) else type(v).__name__
+
+
+_CHECK = "input[type=checkbox], mat-checkbox, [role=checkbox], .mat-checkbox, .mat-mdc-checkbox, .checkbox"
+
+
+def _marcado(el: Any) -> Any:
+    try:
+        return el.evaluate("""e => { const i = e.matches('input') ? e : e.querySelector('input[type=checkbox]');
+            if (i) return i.checked; const a = e.getAttribute('aria-checked'); if (a) return a === 'true';
+            return /checked/.test(e.className || '') }""")
+    except Exception:
+        return None
+
+
+def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
+    """Teste pedido por De (14/12): em PREVISTOS acha a linha do cliente e marca o check EOC.
+    Deixa sair so a 1a gravacao em order_service e anota metodo, caminho e formato do corpo."""
+    from playwright.sync_api import sync_playwright
+
+    out: dict[str, Any] = {"cliente_procurado": cliente, "passos": []}
+    pw = sync_playwright().start()
+    c = Conexao(pw)
+    try:
+        c.abrir()
+        c.entrar()
+        out["passos"].append("login ok")
+        c.ir("atendimentos", "atendimentos")
+        c.clicar_texto("PREVISTOS", "previstos")
+        p = c.pagina
+        try:
+            p.locator("table tbody tr, [role=row]").first.wait_for(state="visible", timeout=20000)
+        except Exception:
+            pass
+        alvo_nome = re.compile(r"\s+".join(map(re.escape, cliente.split())), re.I)
+        linhas = p.locator("table tbody tr").filter(has_text=alvo_nome)
+        if not linhas.count():
+            linhas = p.locator("[role=row], mat-row").filter(has_text=alvo_nome)
+        out["linhas_com_o_nome"] = linhas.count()
+        out["linhas_na_tela"] = p.locator("table tbody tr").count()
+        if linhas.count() != 1:
+            out["resultado"] = "nao achei exatamente 1 linha com esse nome em Previstos; nada foi marcado"
+            return out
+        linha = linhas.first
+        checks = linha.locator(_CHECK)
+        out["checks_na_linha"] = checks.count()
+        try:  # estrutura da linha (tags e classes, sem texto) para ajustar se precisar
+            out["estrutura_da_linha"] = linha.evaluate(
+                "r => [...r.children].map((td, i) => i + ':' + [...td.querySelectorAll('*')].slice(0, 6)"
+                ".map(e => e.tagName.toLowerCase() + (e.type ? '[' + e.type + ']' : '') + "
+                "(e.className && typeof e.className === 'string' ? '.' + e.className.split(' ').slice(0, 2).join('.') : '')).join(' '))")
+        except Exception:
+            pass
+        if checks.count() < 1:
+            out["resultado"] = "nao achei o check na linha; nada foi marcado"
+            return out
+        check = checks.first
+        out["antes_marcado"] = _marcado(check)
+        if out["antes_marcado"] is True:
+            out["resultado"] = "o check ja estava marcado; nada foi feito"
+            return out
+        if not clicar:
+            out["resultado"] = "achei a linha e o check (modo so conferir); nada foi marcado"
+            return out
+        c.liberar_eoc = True
+        try:
+            check.click(timeout=10000)
+            p.wait_for_timeout(5000)
+        finally:
+            c.liberar_eoc = False
+        out["depois_marcado"] = _marcado(check)
+        out["gravacao"] = c.escritas
+        out["barradas_depois_do_clique"] = [f"{b['metodo']} {b['caminho'][:80]}" for b in c.reg.bloqueadas][-5:]
+        resp = [r for r in c.reg.respostas if r.get("metodo") in ("POST", "PUT", "PATCH")][-2:]
+        out["resposta_da_gravacao"] = [{"caminho": r.get("caminho"), "status": r.get("status"), "forma": r.get("forma")} for r in resp]
+        try:
+            aviso = p.locator(".toast, .alert, .swal2-popup, [role=alert], [role=dialog], simple-snack-bar, .snackbar").first
+            out["aviso_na_tela"] = " ".join(aviso.inner_text(timeout=1500).split())[:200] if aviso.count() else ""
+        except Exception:
+            pass
+        out["resultado"] = ("marcado" if out["depois_marcado"] is True and c.escritas else
+                            "cliquei, mas nao confirmei a gravacao (ver campos)")
+        return out
+    except Exception as e:
+        out["resultado"] = f"erro: {type(e).__name__}: {str(e)[:300]}"
+        return out
+    finally:
+        c.fechar()
+        pw.stop()

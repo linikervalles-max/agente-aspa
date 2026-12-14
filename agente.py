@@ -565,7 +565,7 @@ def cliente_fechou(ctx: dict[str, Any]) -> bool:
     return any(DESFECHO_FAVORAVEL.search(f) for f in falas)
 
 
-MARCA_CONFIRMOU_AGENDA = "✅ Cliente confirmou a agenda: marcar o check EOC na O.S. em Programados (Conexão)."
+MARCA_CONFIRMOU_AGENDA = "✅ Cliente confirmou a agenda: marcar o check EOC na O.S. em Previstos (Conexão)."
 _PERGUNTA_AGENDA = re.compile(r"profissional|atendimento|agend|hor[áa]rio|\b\d{1,2}h|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|amanh[ãa]|confirm", re.I)
 _SIM = re.compile(r"^\W*(sim|s|pode|pode sim|confirmo|confirmado|confirma|ok|okay|isso|claro|perfeito|combinado|certo|beleza|t[áa] bom|pode ser)\b", re.I)
 
