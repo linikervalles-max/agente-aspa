@@ -440,6 +440,24 @@ def _clicar_check(check: Any, p: Any) -> str:
     return "; ".join(tentativas)
 
 
+def _confirmar_orientacoes(p: Any) -> str:
+    """Depois do clique no E.O.C o Conexao abre o modal "Atencao - Tem certeza que foi realizado o envio de
+    orientacoes ao cliente?" (SIM / NAO). So clica SIM se ESSE texto estiver na tela."""
+    try:
+        aviso = p.get_by_text(re.compile(r"envio de orienta", re.I)).first
+        aviso.wait_for(state="visible", timeout=6000)
+    except Exception:
+        return "modal de orientacoes nao apareceu"
+    try:
+        sim = p.get_by_role("button", name=re.compile(r"^\s*sim\s*$", re.I))
+        if not sim.count():
+            sim = p.locator("button, a.btn").filter(has_text=re.compile(r"^\s*sim\s*$", re.I))
+        sim.first.click(timeout=5000)
+        return "SIM clicado no modal de orientacoes"
+    except Exception as e:
+        return f"modal apareceu, mas nao consegui clicar SIM ({type(e).__name__})"
+
+
 def testar_eoc(cliente: str, clicar: bool = True, os_codigo: str = "", data: str = "") -> dict[str, Any]:
     """Teste pedido por De (14/12): em PREVISTOS acha a linha do cliente e marca o check EOC.
     Deixa sair so a 1a gravacao em order_service e anota metodo, caminho e formato do corpo."""
@@ -600,6 +618,7 @@ def testar_eoc(cliente: str, clicar: bool = True, os_codigo: str = "", data: str
         c.liberar_eoc = True
         try:
             out["clique"] = _clicar_check(check, p)
+            out["confirmacao"] = _confirmar_orientacoes(p)
             p.wait_for_timeout(5000)
         finally:
             c.liberar_eoc = False
