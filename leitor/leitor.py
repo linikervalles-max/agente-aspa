@@ -226,6 +226,23 @@ class _Pagina(BaseHTTPRequestHandler):
                 ids = [int(x) for x in bruto.split(",") if x.strip().isdigit()][:3]
                 r = _ROTINA.pedir_fichas(ids, limite=10)
                 self._enviar(200, json.dumps(r).encode(), "application/json")
+        elif self.path.split("?")[0] in ("/marcar-eoc", "/eoc-recentes"):
+            # para o agente (LEITOR_TOKEN): marca o E.O.C da O.S. de amanha (cliente confirmou) em 2o plano;
+            # /eoc-recentes mostra os ultimos resultados (sem nomes). PAINEL_SENHA tambem ve os recentes.
+            from urllib.parse import parse_qs, urlsplit
+            import eoc
+            token = os.environ.get("LEITOR_TOKEN", "")
+            com_token = bool(token) and hmac.compare_digest(self.headers.get("authorization", ""), f"Bearer {token}")
+            if self.path.split("?")[0] == "/eoc-recentes" and (com_token or ok):
+                self._enviar(200, json.dumps(eoc.RECENTES, ensure_ascii=False, indent=1).encode(), "application/json")
+            elif not token:
+                self._enviar(503, b'{"erro": "LEITOR_TOKEN faltando"}', "application/json")
+            elif not com_token:
+                self._enviar(401, b'{"erro": "token"}', "application/json")
+            else:
+                q = parse_qs(urlsplit(self.path).query)
+                r = eoc.pedir((q.get("os") or [""])[0], (q.get("data") or [""])[0], (q.get("cliente") or [""])[0])
+                self._enviar(200, json.dumps(r, ensure_ascii=False).encode(), "application/json")
         elif self.path.split("?")[0] == "/conferir-token":
             # para o /status do agente: so diz se o LEITOR_TOKEN bate (nao toca no Conexao)
             token = os.environ.get("LEITOR_TOKEN", "")

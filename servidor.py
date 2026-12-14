@@ -1340,6 +1340,19 @@ def _status_conexao() -> tuple[str, str, str, str]:
             dia = next((e for e in saude.get("ultimas") or [] if e.get("tipo") in ("dia", "teste_dia")), None)
             if dia:
                 linhas.append(f"última leitura de dia: {'ok' if dia.get('ok') else 'falhou'} ({html.escape(_brt(dia.get('fim')))})")
+        try:  # E.O.C marcado pela Mari (confirmacao da vespera): ultimos resultados, so O.S. e estado
+            e = httpx.get(leitor + "/eoc-recentes", headers={"authorization": f"Bearer {token}"}, timeout=6)
+            recentes = e.json() if e.status_code == 200 else []
+            if recentes:
+                falhas = [r for r in recentes if r.get("estado") == "falhou"]
+                linhas.append("E.O.C pela Mari: " + ", ".join(
+                    f"O.S. {html.escape(str(r.get('os')))} {html.escape(str(r.get('estado')))}" for r in recentes[:5]))
+                if falhas:
+                    pior("atencao")
+                    faz = faz or ("Marcar à mão o E.O.C em Previstos: O.S. "
+                                  + ", ".join(html.escape(str(r.get("os"))) for r in falhas[:5]))
+        except Exception:  # noqa: BLE001
+            pass
         t = httpx.get(leitor + "/conferir-token", headers={"authorization": f"Bearer {token}"}, timeout=6)
         if t.status_code == 200:
             linhas.append("token: igual nos 2 serviços")

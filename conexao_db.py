@@ -707,3 +707,61 @@ def consultar_leitor(phone: str, limite: float = 8.0) -> bool:
     if achou:
         esquecer(phone)
     return achou
+
+
+# ------------------------------------------------------------------ E.O.C (De 14/12)
+def atendimento_do_dia(phone: str, dia: date, os_codigo: str = "") -> dict | None:
+    """O atendimento deste telefone no dia (confirmacao enviada pela equipe; O.S. se a mensagem citar). Le o dia no leitor se preciso.
+    None = nao achou (ou mais de 1 O.S. no dia: a equipe confere)."""
+    final = final_tel(phone)
+    if not ligado() or len(final) < 8:
+        return None
+
+    def buscar() -> list:
+        with _con() as con:
+            if not _tem_tabelas(con):
+                return []
+            return con.execute("SELECT codigo, hora, turnos, profissionais, cliente_nome FROM conexao_agenda "
+                               "WHERE %s = ANY(cliente_finais) AND data = %s AND COALESCE(codigo, '') <> '' "
+                               + ("AND codigo = %s " if os_codigo else "") +
+                               "ORDER BY hora", (final, dia, os_codigo) if os_codigo else (final, dia)).fetchall()
+    try:
+        rows = buscar()
+        if not rows:
+            with _con() as con:
+                fresco = _dia_fresco(con, dia)
+            if not fresco and ler_dia_no_leitor(dia) == "ok":
+                rows = buscar()
+    except Exception:
+        log.exception("conexao: falha ao achar o atendimento do dia")
+        return None
+    if len(rows) != 1:
+        return None
+    codigo, hora, turnos, profs, nome = rows[0]
+    if isinstance(profs, str):
+        try:
+            profs = json.loads(profs)
+        except ValueError:
+            profs = []
+    primeiros = [str(p.get("nome") or "").split()[0].title() for p in (profs or []) if (p.get("nome") or "").strip()]
+    return {"os": str(codigo), "data": dia.isoformat(), "hora": (hora or "")[:5], "turnos": list(turnos or []),
+            "profissionais": primeiros, "cliente": nome or ""}
+
+
+def pedir_eoc(os_codigo: str, data_iso: str, cliente: str = "", limite: float = 6.0) -> str:
+    """Pede ao leitor que marque o E.O.C (roda em 2o plano la). Devolve 'marcando', 'ja pedido...' ou 'erro: ...'."""
+    from urllib.parse import urlencode
+    base = os.environ.get("LEITOR_URL", "").rstrip("/")
+    token = os.environ.get("LEITOR_TOKEN", "")
+    if not base or not token:
+        return "erro: LEITOR_URL ou LEITOR_TOKEN faltando no agente"
+    url = f"{base}/marcar-eoc?" + urlencode({"os": os_codigo, "data": data_iso, "cliente": cliente})
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"authorization": f"Bearer {token}"}),
+                                    timeout=limite) as r:
+            corpo = json.loads(r.read() or b"{}")
+        return str(corpo.get("estado") or "erro: sem resposta") if corpo.get("ok") else "erro: " + str(corpo.get("estado"))[:80]
+    except urllib.error.HTTPError as e:
+        return f"erro: leitor respondeu {e.code}"
+    except Exception as e:  # noqa: BLE001
+        return f"erro: {type(e).__name__}"

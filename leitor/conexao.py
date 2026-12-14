@@ -477,12 +477,14 @@ def testar_eoc(cliente: str, clicar: bool = True, os_codigo: str = "", data: str
             p.locator("table tbody tr, [role=row]").first.wait_for(state="visible", timeout=20000)
         except Exception:
             pass
+        modo: dict[str, bool] = {}
+
         def achar():
             # cada palavra do nome em qualquer ordem, sem diferenciar maiusculas
             ls = p.locator("table tbody tr")
             if not ls.count():
                 ls = p.locator("[role=row], mat-row")
-            for palavra in cliente.split():
+            for palavra in ([] if modo.get("sem_nome") else cliente.split()):
                 ls = ls.filter(has_text=re.compile(re.escape(palavra), re.I))
             if os_codigo:  # numero da O.S (coluna O.S) separa atendimentos do mesmo cliente
                 ls = ls.filter(has_text=re.compile(r"(^|\D)" + re.escape(os_codigo) + r"(\D|$)"))
@@ -555,6 +557,21 @@ def testar_eoc(cliente: str, clicar: bool = True, os_codigo: str = "", data: str
             paginas += 1
             linhas = achar()
         out["paginas_lidas"] = paginas
+        if not linhas.count() and os_codigo:
+            # nao achou pelo nome (nome diferente no Conexao): procura so pelo numero da O.S.
+            try:
+                busca = p.get_by_label(re.compile(r"^\s*Busca\s*$", re.I)).first
+                if not busca.count():
+                    busca = p.locator("input[placeholder*='Busca' i], input[name*='search' i], input[formcontrolname*='search' i]").first
+                modo["sem_nome"] = True
+                if busca.count():
+                    busca.fill(os_codigo)
+                    busca.press("Enter")
+                    c._calma()
+                linhas = achar()
+                out["busca"] = "nome nao achado; procurei pelo numero da O.S."
+            except Exception as e:  # noqa: BLE001
+                out["busca_os"] = f"falhou: {type(e).__name__}"
         out["linhas_com_o_nome"] = linhas.count()
         out["linhas_na_tela"] = p.locator("table tbody tr").count()
         if linhas.count() != 1:

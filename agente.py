@@ -18,6 +18,7 @@ import re
 import logging
 import os
 import time
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,8 @@ import vista
 import fichas as fichas_mod
 import registro
 from area import achar_cep, verificar_cep
+
+BRT = timezone(timedelta(hours=-3))
 
 log = logging.getLogger("agente_aspa")
 
@@ -610,6 +613,62 @@ def confirmou_agenda(ctx: dict[str, Any]) -> bool:
         return False
     falas = [h.get("texto", "") for h in ctx.get("historico") or [] if h.get("de") == "cliente"][:3]
     return any(_SIM.search(f or "") for f in falas)
+
+
+_MSG_CONFIRMACAO_VESPERA = re.compile(r"confirmar\s+o\s+atendimento|podemos\s+confirmar|confirmar\s+(o\s+)?(seu\s+)?agendamento", re.I)
+_DIAS_SEMANA = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"]
+
+
+def _data_da_mensagem(texto: str, hoje: date) -> date | None:
+    """'atendimento do dia 17/12' -> data (proximo 17/12 a partir de hoje)."""
+    m = re.search(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b", texto or "")
+    if not m:
+        return None
+    try:
+        ano = int(m.group(3)) if m.group(3) else hoje.year
+        ano = ano + 2000 if ano < 100 else ano
+        d = date(ano, int(m.group(2)), int(m.group(1)))
+    except ValueError:
+        return None
+    if not m.group(3) and d < hoje - timedelta(days=1):
+        d = d.replace(year=hoje.year + 1)
+    return d
+
+
+def confirmacao_da_vespera(ctx: dict[str, Any], texto: str, agora: float | None = None) -> dict[str, Any] | None:
+    """De 14/12: SO quando o cliente responde 'sim' à mensagem de confirmação que a equipe mandou antes
+    ("...confirmar o atendimento do dia dd/mm..., podemos confirmar?"), que pode ser até 1 semana antes.
+    Nunca no agendamento feito com a Mari. Devolve {data, os} do atendimento citado na mensagem, ou None."""
+    rec = ctx.get("recentes") or []
+    if not rec or rec[-1].get("de") == "cliente" or not _MSG_CONFIRMACAO_VESPERA.search(rec[-1].get("texto", "")):
+        return None
+    if any(h.get("de") == "agente" for h in ctx.get("historico") or []):
+        return None  # so na 1a resposta da conversa
+    t = (texto or "").strip()
+    if not _SIM.search(t) or "?" in t or len(t.split()) > 8:
+        return None
+    hoje = datetime.fromtimestamp(agora or time.time(), BRT).date()
+    msg = rec[-1].get("texto", "")
+    dia = _data_da_mensagem(msg, hoje)
+    if not dia or not (hoje <= dia <= hoje + timedelta(days=10)):
+        return None  # sem data clara, ou atendimento que ja passou / longe demais
+    os_m = re.search(r"\bO\.?\s?S\.?\s*(?:n[ºo°.]*\s*)?(\d{4,7})\b", msg, re.I)
+    return {"data": dia, "os": os_m.group(1) if os_m else ""}
+
+
+def texto_confirmacao_eoc(at: dict[str, Any]) -> str:
+    d = date.fromisoformat(at["data"])
+    linhas = ["Atendimento confirmado! ✅", "",
+              f"Data: {_DIAS_SEMANA[d.weekday()]}, {d.strftime('%d/%m')}"]
+    if at.get("hora"):
+        linhas.append(f"Horário de início: {at['hora']}")
+    elif at.get("turnos"):
+        linhas.append(f"Turno: {' / '.join(at['turnos'])}")
+    if at.get("profissionais"):
+        rot = "Profissional" if len(at["profissionais"]) == 1 else "Profissionais"
+        linhas.append(f"{rot}: {', '.join(at['profissionais'])}")
+    linhas += ["", "Qualquer alteração, a nossa equipe de relacionamento com o cliente entra em contato com você."]
+    return "\n".join(linhas)
 
 
 def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
@@ -1391,6 +1450,41 @@ class AgenteAspa:
         registro.gravar(ctx, novas)
         return saida
 
+    def _confirmar_eoc(self, ctx: dict[str, Any], texto: str, texto_hist: str, phone: str) -> dict[str, Any] | None:
+        """Cliente disse 'sim' à confirmação enviada pela equipe: acha a O.S. da data citada pelo telefone, pede ao leitor
+        que marque o E.O.C e responde com o resumo. Sem O.S. única: segue o fluxo normal."""
+        if os.environ.get("AGENTE_EOC", "1") == "0" or ctx.get("eoc"):
+            return None
+        ref = confirmacao_da_vespera(ctx, texto)
+        if not ref:
+            return None
+        try:  # atendimento citado na mensagem da equipe (data e, se tiver, O.S.)
+            at = conexao_db.atendimento_do_dia(phone, ref["data"], ref.get("os") or "")
+        except Exception:
+            log.exception("eoc: falha ao achar o atendimento")
+            at = None
+        if not at:
+            ctx["eoc"] = {"estado": "sem O.S. única nessa data para este telefone"}
+            return None
+        estado = conexao_db.pedir_eoc(at["os"], at["data"], at.get("cliente") or "")
+        ctx["eoc"] = {"os": at["os"], "data": at["data"], "estado": estado, "em": time.time()}
+        msg = texto_confirmacao_eoc(at)
+        ctx["historico"].append({"de": "cliente", "texto": texto_hist})
+        ctx["historico"].append({"de": "agente", "texto": msg})
+        ctx["_novas"] = ctx["historico"][-2:]
+        saida: dict[str, Any] = {"context": ctx, "messages": [{"text": msg}]}
+        if estado.startswith("erro"):
+            # o leitor nem aceitou o pedido: a equipe marca à mão
+            ctx["resumo_para_equipe"] = f"Cliente confirmou o atendimento. Marcar o E.O.C da O.S. {at['os']} em Previstos ({estado})."
+            ctx["transferido"] = "humano"
+            ctx.setdefault("transferido_em", time.time())
+            saida["variable"] = "humano"
+            ctx["quadro_para_equipe"] = quadro_resumo(ctx, "humano", phone) + (
+                f"\n⚠ A Mari não conseguiu marcar o E.O.C da O.S. {at['os']}: marcar à mão em Previstos.")
+            saida["summary"] = ctx["quadro_para_equipe"]
+        log.info("phone=%s eoc os=%s estado=%s", phone[-4:], at["os"], estado)
+        return saida
+
     def _processar(self, corpo: dict[str, Any]) -> dict[str, Any]:
         inicio = time.monotonic()
         phone = str(corpo.get("phone") or "")
@@ -1447,6 +1541,10 @@ class AgenteAspa:
             _URL_BASE["v"] = corpo["_url_base"]
         extras_cx = self._extras_publicos(ctx)
         publico = corpo.get("_publico") or "cliente"
+        if publico == "cliente":
+            resp_eoc = self._confirmar_eoc(ctx, message.get("text") or "", texto_hist, phone)
+            if resp_eoc:
+                return resp_eoc
         resp_contrato = self._contrato(ctx, message.get("text") or "", phone, publico)
         if resp_contrato:
             return resp_contrato
