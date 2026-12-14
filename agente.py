@@ -50,7 +50,14 @@ PROMESSA_DE_RETORNO = re.compile(
     r"|\bassim que (tiver|fechar|souber)\b"
     # 1a conversa real (12/12): "Vou montar o orçamento ... e te mando aqui" / "a equipe confirma o horário"
     r"|\b(vou|vamos)\s+(montar|preparar|enviar|mandar|fazer|organizar)\b|\bte (mando|envio|chamo|confirmo)\b"
-    r"|\b(a equipe|a gente|nossa equipe)\s+(confirma|retorna|te chama|avalia|te manda|te envia)\b", re.IGNORECASE)
+    r"|\b(a equipe|a gente|nossa equipe)\s+(confirma|retorna|te chama|avalia|te manda|te envia)\b"
+    # caso Rafaelly (14/12): "Vou encaminhar o agendamento ... e confirmo aqui" nao transferiu
+    r"|\b(vou|vamos|já vou)\s+(encaminhar|repassar|registrar|agendar|marcar|reservar|lançar|passar)\b"
+    r"|\b(encaminho|repasso|registro|agendo|reservo)\b|\b(j[áa] |logo |e )?confirmo (aqui|por aqui|com voc[êe])\b", re.IGNORECASE)
+# Despedida sem pergunta (ex.: "Ótima tarde para você!") em conversa com servico = fim: vai para a equipe.
+DESPEDIDA = re.compile(
+    r"\b([óo]tim[oa]|bo[am]|excelente|lind[oa])\s+(tarde|noite|dia|semana|fim de semana|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)"
+    r"|\bat[ée] (logo|mais|breve)\b|\bobrigad[oa] pelo contato\b", re.IGNORECASE)
 # Cliente topou: a conversa termina com a equipe (pedido de De, 11/12).
 DESFECHO_FAVORAVEL = re.compile(
     r"\b(combinado|fechado|fechou|pode (agendar|fechar|marcar|confirmar|reservar)|quero (fechar|agendar|marcar|contratar)"
@@ -1535,12 +1542,16 @@ class AgenteAspa:
                 mensagens_saida.append({"text": t})
         saida: dict[str, Any] = {"context": ctx, "messages": mensagens_saida}
         destino = decisao.get("destino", "continuar")
-        if destino == "continuar" and PROMESSA_DE_RETORNO.search(" ".join(textos)) and "?" not in " ".join(textos):
+        tudo = " ".join(textos)
+        encerrou = "?" not in tudo and (PROMESSA_DE_RETORNO.search(tudo) or decisao.get("cliente_fechou")
+                                         or (DESPEDIDA.search(tudo) and (ctx["pedido"].get("servico") or "")))
+        if destino == "continuar" and encerrou:
             # O agente nao consegue mandar mensagem sozinho depois: quem promete retorno e PARA de conversar
             # (sem nenhuma pergunta ao cliente) deixaria o cliente esperando, entao passa para a equipe.
             # Se ainda pergunta algo, a conversa segue (pedido de De, 10/12).
             destino = "orcamento" if (ctx["pedido"].get("servico") or "") else "humano"
             decisao["resumo_para_equipe"] = decisao.get("resumo_para_equipe") or (
+                "Cliente fechou: finalizar o agendamento no Conexão." if decisao.get("cliente_fechou") else
                 "O agente prometeu verificar e retornar ao cliente. Ler a conversa e responder.")
         if (destino == "continuar" and (ctx["pedido"].get("servico") or "")
                 and not contrato_fluxo.PERGUNTA_CONTRATO.search(" ".join(textos))

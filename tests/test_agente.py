@@ -476,3 +476,17 @@ def test_mari_sem_assistente_virtual():
     assert _menos_robo(["Oi! Aqui é a Mari, assistente virtual da Maria Brasileira Contagem. Como posso te chamar?"], []) == [
         "Oi! Aqui é a Mari da Maria Brasileira Contagem. Como posso te chamar?"]
     assert _menos_robo(["Sou a Mari, sua atendente virtual."], []) == ["Sou a Mari."]
+
+
+def test_fechamento_com_encaminhar_e_despedida_transfere():
+    # caso Rafaelly (14/12): "Vou encaminhar o agendamento ... e confirmo aqui" + "Ótima tarde para você!" ficava sem transferir
+    msgs = ["Pix então. Vou encaminhar o agendamento para terça, 15/12, e confirmo aqui.", "Ótima tarde para você!"]
+    cli = ClienteFalso([decisao(msgs, servico="limpeza residencial")])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Pix"))
+    assert out.get("variable") == "orcamento" and out.get("summary")
+    d = decisao(["Ótima tarde para você!"], servico="limpeza residencial")
+    out = AgenteAspa(cliente=ClienteFalso([d]), documento="doc").processar(corpo("obrigada"))
+    assert out.get("variable") == "orcamento"
+    d = decisao(["Qual dia fica melhor?"], servico="limpeza residencial")
+    out = AgenteAspa(cliente=ClienteFalso([d]), documento="doc").processar(corpo("quero limpeza"))
+    assert "variable" not in out
