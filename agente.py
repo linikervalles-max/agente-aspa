@@ -53,6 +53,7 @@ PROMESSA_DE_RETORNO = re.compile(
     r"|\b(a equipe|a gente|nossa equipe)\s+(confirma|retorna|te chama|avalia|te manda|te envia)\b"
     # caso Rafaelly (14/12): "Vou encaminhar o agendamento ... e confirmo aqui" nao transferiu
     r"|\b(vou|vamos|já vou)\s+(encaminhar|repassar|registrar|agendar|marcar|reservar|lançar|passar)\b"
+    r"|\b(estou|j[áa] estou|j[áa])\s+(encaminhando|repassando|encaminhei|repassei)\b"
     r"|\b(encaminho|repasso|agendo|reservo)\b|\b(j[áa] |logo |e )?confirmo (aqui|por aqui|com voc[êe])\b", re.IGNORECASE)
 # Despedida sem pergunta (ex.: "Ótima tarde para você!") em conversa com servico = fim: vai para a equipe.
 DESPEDIDA = re.compile(
@@ -72,8 +73,12 @@ HORAS_RETOMADA = float(os.environ.get("AGENTE_HORAS_RETOMADA", "72"))
 # So vale aumentar se o fluxo do Aspa nao encerrar o bot ao receber a variable.
 HORAS_APOS_TRANSFERENCIA = float(os.environ.get("AGENTE_HORAS_APOS_TRANSFERENCIA", "0"))
 # Caso Liniker (14/12): o Aspa nao encerrou o bot apos a variable e o cliente seguiu escrevendo; zerar o contexto
-# fazia a Mari recomecar do zero a cada mensagem. Mensagem ate este tempo apos transferir = mesma conversa.
-MIN_APOS_TRANSFERENCIA = float(os.environ.get("AGENTE_MIN_APOS_TRANSFERENCIA", "30"))
+# fazia a Mari recomecar do zero. Regra de De (14/12): depois de transferir, a conversa so recomeca se a transferencia
+# ACONTECEU (o Aspa mandou o historico de conclusao do atendimento) ou pela regra das 12 h parada.
+
+
+def _concluido_depois(phone: str, desde: float) -> bool:
+    return registro.concluido_depois(phone, desde)
 # Aviso de privacidade (LGPD): vai uma vez por contato, junto da primeira resposta, sem "como posso ajudar".
 AVISO_PRIVACIDADE = os.environ.get(
     "AGENTE_AVISO_PRIVACIDADE",
@@ -535,7 +540,8 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
     desde = (agora - ultima) if ultima else 0
     parada = ultima and desde > HORAS_CONVERSA_NOVA * 3600
     transferida_ha_tempo = ctx.get("transferido") and (
-        not ultima or desde > max(HORAS_APOS_TRANSFERENCIA * 3600, MIN_APOS_TRANSFERENCIA * 60))
+        not ultima or (HORAS_APOS_TRANSFERENCIA > 0 and desde > HORAS_APOS_TRANSFERENCIA * 3600)
+        or _concluido_depois(phone, ctx.get("transferido_em") or ultima))
     if not (transferida_ha_tempo or parada):
         if ctx.get("anterior") and not ctx.get("conhecidos"):
             anteriores: dict[str, Any] = {}
@@ -1189,6 +1195,7 @@ class AgenteAspa:
             destino = "orcamento"
             ctx["resumo_para_equipe"] = passo.get("resumo", "")
             ctx["transferido"] = destino
+            ctx.setdefault("transferido_em", time.time())
             saida["variable"] = destino
             ctx["quadro_para_equipe"] = quadro_resumo(ctx, destino, phone)
             saida["summary"] = ctx["quadro_para_equipe"]
@@ -1620,6 +1627,7 @@ class AgenteAspa:
         if destino in DESTINOS:
             ctx["resumo_para_equipe"] = decisao.get("resumo_para_equipe", "")
             ctx["transferido"] = destino
+            ctx.setdefault("transferido_em", time.time())
             saida["variable"] = destino
             ctx["quadro_para_equipe"] = quadro_resumo(ctx, destino, phone)
             saida["summary"] = ctx["quadro_para_equipe"]  # so para a equipe; o Aspa ignora se nao usar o campo

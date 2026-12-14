@@ -243,3 +243,20 @@ def volume(horas_parada: int = 12) -> dict[str, Any]:
             "SELECT (inicio AT TIME ZONE 'America/Sao_Paulo')::date AS d, count(*) FROM conversas "
             "WHERE inicio >= GREATEST(now() - interval '30 days', %s::timestamptz) GROUP BY d ORDER BY d", (zero,)).fetchall()]
     return out
+
+
+def concluido_depois(phone: str, desde: float) -> bool:
+    """O Aspa mandou o historico de conclusao (webhook) deste numero depois de `desde` (epoch)?
+    E o sinal de que a transferencia aconteceu de verdade e o atendimento foi encerrado."""
+    final = "".join(ch for ch in phone or "" if ch.isdigit())[-8:]
+    if not ligado() or len(final) < 8 or not desde:
+        return False
+    try:
+        _garantir_tabela()
+        with _conectar() as con:
+            row = con.execute("SELECT 1 FROM historicos WHERE right(regexp_replace(phone, '\\D', '', 'g'), 8) = %s "
+                              "AND recebido > to_timestamp(%s) LIMIT 1", (final, float(desde))).fetchone()
+        return bool(row)
+    except Exception:
+        log.exception("falha ao conferir conclusao")
+        return False

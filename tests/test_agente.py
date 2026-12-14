@@ -132,8 +132,9 @@ def test_servidor_aceita_bearer_e_modo_eco(monkeypatch):
     assert r2["variable"] == "humano" and r2["context"] == {"n": 2, "transferido": True}
 
 
-def test_conversa_nova_depois_de_transferir():
+def test_conversa_nova_depois_de_transferir(monkeypatch):
     import agente as mod
+    monkeypatch.setattr(mod, "_concluido_depois", lambda *a: True)  # o Aspa mandou o historico de conclusao
     cli = ClienteFalso([decisao(["Vou te passar."], destino="humano", resumo="quer falar com gente"),
                         decisao(["Olá de novo!"])])
     ag = AgenteAspa(cliente=cli, documento="doc")
@@ -159,7 +160,7 @@ def test_conversa_parada_ha_muito_tempo_recomeca():
 
 def test_mensagem_depois_de_transferir_e_atendimento_novo(monkeypatch):
     import agente as _agm
-    monkeypatch.setattr(_agm, "MIN_APOS_TRANSFERENCIA", 0)
+    monkeypatch.setattr(_agm, "_concluido_depois", lambda *a: True)
     # O Aspa encerra o bot ao receber a variable: o que volta depois e conversa nova.
     cli = ClienteFalso([decisao(["Vou te passar pro RH."], destino="candidata", resumo="quer vaga"),
                         decisao(["Recebi, tudo certo por aqui."])])
@@ -428,7 +429,7 @@ def test_combinado_sem_servico_nao_transfere():
 
 def test_endereco_de_atendimento_anterior_nao_e_pedido_de_novo(monkeypatch):
     import agente as _agm
-    monkeypatch.setattr(_agm, "MIN_APOS_TRANSFERENCIA", 0)
+    monkeypatch.setattr(_agm, "_concluido_depois", lambda *a: True)
     cli = ClienteFalso([decisao(["Já estou passando pra agendar."], destino="orcamento", servico="diária 6h",
                                 endereco="Rua Pernambuco, 100, ap 2, Savassi, BH", bairro="Savassi", cidade="Belo Horizonte"),
                         decisao(["É no mesmo endereço, na Rua Pern***, no Savassi?"])])
@@ -450,7 +451,7 @@ def test_mensagem_repetida_na_rajada_e_detectada():
 
 def test_preferencias_do_cliente_sao_lembradas_e_sugeridas(monkeypatch):
     import agente as _agm
-    monkeypatch.setattr(_agm, "MIN_APOS_TRANSFERENCIA", 0)
+    monkeypatch.setattr(_agm, "_concluido_depois", lambda *a: True)
     cli = ClienteFalso([decisao(["Ótimo! Já estou passando para agendar."], destino="orcamento", servico="diária 6h",
                                 turno="manhã", profissional="Evelyn", endereco="Rua A, 10, Eldorado, Contagem"),
                         decisao(["A diária de 6h de manhã, como da última vez?"])])
@@ -536,3 +537,14 @@ def test_mensagem_logo_apos_transferir_nao_zera_a_conversa():
     assert ctx["pedido"]["data_desejada"] == "quarta 16/12" and len(ctx["historico"]) >= 4
     assert "já foi encaminhada" in json.dumps(cli.chamadas[0], ensure_ascii=False)
     assert out.get("variable") == "orcamento"
+
+
+def test_sem_conclusao_no_aspa_continua_a_mesma_conversa_sem_limite_de_tempo(monkeypatch):
+    import agente as mod
+    monkeypatch.setattr(mod, "_concluido_depois", lambda *a: False)
+    d1 = decisao(["Estou encaminhando para confirmar o agendamento."], servico="limpeza residencial")
+    out = AgenteAspa(cliente=ClienteFalso([d1]), documento="doc").processar(corpo("pode"))
+    out["context"]["ultima_em"] -= 3 * 3600  # 3 h depois, sem o Aspa concluir
+    out = AgenteAspa(cliente=ClienteFalso([decisao(["Já está com a equipe."])]), documento="doc").processar(
+        corpo("ok", context=out["context"]))
+    assert "anterior" not in out["context"] and out.get("variable") == "orcamento"
