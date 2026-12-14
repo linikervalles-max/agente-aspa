@@ -242,6 +242,16 @@ def linha_profissional(semana: dict, lista: dict | None, ficha: dict | None, hoj
             habilidades.append(n)
     vinculos = lista.get("business_unit_providers") or []
     status = next((nome_de(v.get("status")) for v in vinculos if isinstance(v, dict) and v.get("status")), None)
+    if pref is None:  # nome do campo pode variar: procura qualquer "preference" na ficha
+        pref = next((v for k, v in ficha.items() if "prefer" in k.lower() and v not in (None, "", [])), None)
+    if isinstance(pref, list) and pref:
+        pref = pref[0]
+    consid = ficha.get("considerations")
+    if consid in (None, ""):
+        consid = next((v for k, v in ficha.items() if "consider" in k.lower() and v not in (None, "")), None)
+    observ = ficha.get("professional_observations")
+    if observ in (None, ""):
+        observ = next((v for k, v in ficha.items() if "observ" in k.lower() and v not in (None, "")), None)
     return {
         "id": int(semana.get("id") or lista.get("id") or ficha.get("id")),
         "nome": semana.get("name") or lista.get("name") or ficha.get("name"),
@@ -249,8 +259,9 @@ def linha_profissional(semana: dict, lista: dict | None, ficha: dict | None, hoj
         "ativo": None if status is None else status.strip().lower().startswith("ativ"),
         "cidade": nome_de(lista.get("city") or ficha.get("city")),
         "bairro": lista.get("address_district") or ficha.get("address_district"),
-        "preferencia": nome_de(pref) if isinstance(pref, dict) else None,
-        "preferencia_id": (pref.get("id") if isinstance(pref, dict) else pref) if pref is not None
+        "preferencia": nome_de(pref) if isinstance(pref, dict) else (pref if isinstance(pref, str) else next(
+            (v for k, v in ficha.items() if "prefer" in k.lower() and isinstance(v, str) and v.strip()), None)),
+        "preferencia_id": (pref.get("id") if isinstance(pref, dict) else (None if isinstance(pref, str) else pref)) if pref is not None
                           else semana.get("service_preference"),
         "fumante": semana.get("smoker") if semana.get("smoker") is not None else ficha.get("smoker"),
         "medo_animais": _texto(semana.get("pets_fears") or ficha.get("pets_fears")),
@@ -259,9 +270,25 @@ def linha_profissional(semana: dict, lista: dict | None, ficha: dict | None, hoj
                                                               else str(semana.get("contract_type"))),
         "disponibilidade": disponibilidade(semana.get("provider_availability")),
         "ausencias": ausencias(semana.get("provider_absence"), hoje),
-        "observacoes": _texto(ficha.get("professional_observations")),
-        "consideracoes": _texto(ficha.get("considerations")),
+        "observacoes": _texto(observ),
+        "consideracoes": _texto(consid),
     }
+
+
+_CAMPO_SENSIVEL = re.compile(r"cpf|rg\b|email|mail|phone|fone|tel|bank|banc|pix|birth|nasc|salar|remuner|pay|"
+                             r"document|address|endere|zip|cep|allerg|alerg|depend|password|token", re.I)
+_CAMPO_UTIL = re.compile(r"prefer|consider|observ|service|smok|pets|skill|habil|status|contract", re.I)
+
+
+def campos_da_ficha(ficha: dict) -> dict:
+    """Para a pagina de teste: nome de cada campo e, so nos campos uteis e nao sensiveis, um trecho do valor."""
+    out = {}
+    for k, v in (ficha or {}).items():
+        if _CAMPO_SENSIVEL.search(k) or not _CAMPO_UTIL.search(k):
+            out[k] = type(v).__name__
+        else:
+            out[k] = json.dumps(v, ensure_ascii=False, default=str)[:200]
+    return out
 
 
 def _texto(v: Any) -> str | None:

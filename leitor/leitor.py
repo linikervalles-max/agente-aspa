@@ -270,6 +270,16 @@ class _Pagina(BaseHTTPRequestHandler):
             self._enviar(200, f"IP de saida do leitor: {ip}".encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/evolucao":
             self._enviar(200, _pagina_evolucao().encode(), "text/html; charset=utf-8")
+        elif self.path.split("?")[0] == "/tentar-ficha" and ok and _ROTINA:
+            # teste: le a ficha de UMA profissional e mostra os campos (sem dados sensiveis) e o que o leitor entendeu
+            from urllib.parse import parse_qs, urlsplit
+            bruto = (parse_qs(urlsplit(self.path).query).get("id") or [""])[0]
+            if not bruto.isdigit():
+                self._enviar(400, "use /tentar-ficha?id=NUMERO (o numero do endereco da ficha)".encode(), "text/plain; charset=utf-8")
+            else:
+                r = _ROTINA.pedir_fichas([int(bruto)], limite=60, mostrar=True)
+                r.pop("mostrar", None)
+                self._enviar(200, json.dumps(r, ensure_ascii=False, indent=1, default=str).encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/tentar-dia" and ok and _ROTINA:
             # teste leve: atendimentos de UM dia (padrao amanha), com primeiros nomes (pagina com senha)
             from datetime import datetime as _dt, timedelta as _td

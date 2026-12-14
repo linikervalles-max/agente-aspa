@@ -478,3 +478,13 @@ def test_fichas_pela_fila():
         time.sleep(0.05)
     t.join()
     assert "lidas" in resposta and len(banco.fichas) <= 3
+
+
+def test_ficha_com_nomes_de_campo_diferentes():
+    from datetime import date as _d
+    ficha = {"id": 5, "name": "Vanusa", "service_preference": 2, "service_preference_name": "Comercial",
+             "provider_considerations": "faz somente empresa", "cpf": "123", "observation": "x"}
+    l = s.linha_profissional({"id": 5}, None, ficha, _d(2026, 12, 14))
+    assert l["consideracoes"] == "faz somente empresa" and l["observacoes"] == "x" and l["preferencia_id"] == 2 and l["preferencia"] == "Comercial"
+    c = s.campos_da_ficha(ficha)
+    assert c["cpf"] == "str" and "somente empresa" in c["provider_considerations"]

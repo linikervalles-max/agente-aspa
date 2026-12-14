@@ -357,12 +357,12 @@ class Rotina:
             self.estado["rodando"] = None
             s.PROGRESSO.clear()
 
-    def pedir_fichas(self, ids: list[int], limite: float = 10.0) -> dict:
+    def pedir_fichas(self, ids: list[int], limite: float = 10.0, mostrar: bool = False) -> dict:
         """Fichas de ate 3 profissionais (antes de o agente sugerir/confirmar): 1 consulta leve por ficha."""
         ids = [int(i) for i in ids][:3]
         if not ids:
             return {"lidas": 0}
-        pronto, resultado = threading.Event(), {}
+        pronto, resultado = threading.Event(), {"mostrar": mostrar}
         self.fila.put((("fichas", ids), pronto, resultado))
         if not pronto.wait(limite):
             return {"erro": f"passou de {int(limite)} s"}
@@ -375,8 +375,14 @@ class Rotina:
             for pid in ids:
                 ficha = s.objeto(s._chamar(self.get, f"{s.API}/providers/{int(pid)}"))
                 if ficha:
-                    self.banco.gravar_ficha(s.linha_profissional({"id": pid}, None, ficha, hoje))
+                    linha = s.linha_profissional({"id": pid}, None, ficha, hoje)
+                    self.banco.gravar_ficha(linha)
                     lidas += 1
+                    if resultado.get("mostrar"):  # pagina de teste: campos (sem dados sensiveis) e o que foi entendido
+                        resultado.setdefault("fichas", []).append({
+                            "id": pid, "campos": s.campos_da_ficha(ficha),
+                            "entendido": {k: linha.get(k) for k in ("preferencia", "preferencia_id", "consideracoes",
+                                                                     "observacoes", "habilidades")}})
             resultado["lidas"] = lidas
         except Exception as e:  # noqa: BLE001
             resultado.update({"lidas": lidas, "erro": type(e).__name__})

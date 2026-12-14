@@ -365,3 +365,12 @@ def test_observacoes_entram_na_vaga(banco):
     banco.gravar_dia([], {"1": "Manhã", "2": "Tarde"}, dia)
     assert cx.vagas(dia.isoformat(), ["tarde"], {}, profissional="Ana").get("profissional") == "indisponivel"
     assert cx.vagas(dia.isoformat(), ["manha"], {}, profissional="Ana").get("profissional") == "livre"
+
+
+def test_tipo_desconhecido_nao_confirma():
+    profs = [prof(7, nome="Vanusa Cunha", preferencia="Comercial", consideracoes="faz somente empresa, atende ate as 14 h")]
+    assert cx.calcular_vagas(QUINTA, ["manha"], {}, profs, [], TURNOS, alvo="Vanusa")["alvo"] == "tipo_desconhecido"
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "residencial"}, profs, [], TURNOS, alvo="Vanusa")["alvo"] == "perfil"
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "empresa"}, profs, [], TURNOS, alvo="Vanusa")["alvo"] == "livre"
+    t = cx.descrever_vagas("2026-12-17", ["manha"], {"resultado": "ha_vaga", "profissional": "perguntar_tipo"}, "Vanusa")
+    assert "casa ou em empresa" in t

@@ -433,6 +433,8 @@ def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: li
         pref = preferencia(p.get("preferencia")) or rest["tipo"]
         if not pref:
             return "a_conferir"  # sem preferencia no cadastro: equipe decide
+        if pref != "ambos" and not tipo:
+            return "tipo_desconhecido"  # so atende um tipo de local e ainda nao sabemos se e casa ou empresa
         if pref != "ambos" and tipo and pref != tipo:
             return "perfil"
         return "livre"
@@ -611,7 +613,7 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = Fals
     if profissional:
         alvo = r.get("alvo")
         extra["profissional"] = {"livre": "livre", "a_conferir": "livre_conferir", "nao_encontrada": "nao_encontrada",
-                                 "mais_de_uma": "mais_de_uma"}.get(alvo, "indisponivel")
+                                 "mais_de_uma": "mais_de_uma", "tipo_desconhecido": "perguntar_tipo"}.get(alvo, "indisponivel")
     extra["sugestoes"] = [n for n, _ in r.get("sugestoes") or []]
     extra["com_observacao"] = r.get("com_observacao") or []
     if r.get("alvo_com_observacao"):
@@ -651,6 +653,9 @@ def descrever_vagas(data_iso: str, turnos: list[str], r: dict, profissional: str
     elif nome and r.get("profissional") == "livre_conferir":
         texto += (f" A profissional que o cliente citou ({nome}) está com a agenda LIVRE nesse dia e turno: diga que ela "
                   "tem agenda livre e que a equipe confirma ao fechar.")
+    elif nome and r.get("profissional") == "perguntar_tipo":
+        texto += (f" Sobre a {nome}: antes de responder, pergunte se o atendimento é em casa ou em empresa (sem dizer "
+                  "por quê) e peça consulta_agenda de novo; não diga ainda se ela pode.")
     elif nome and r.get("profissional") == "nao_encontrada":
         texto += (f" Não achei nenhuma profissional chamada {nome} no cadastro: pergunte, com naturalidade, se o nome "
                   "está certo ou qual o nome completo dela (e peça consulta_agenda de novo com o nome corrigido).")
