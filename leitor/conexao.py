@@ -422,10 +422,35 @@ def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
             p.locator("table tbody tr, [role=row]").first.wait_for(state="visible", timeout=20000)
         except Exception:
             pass
-        alvo_nome = re.compile(r"\s+".join(map(re.escape, cliente.split())), re.I)
-        linhas = p.locator("table tbody tr").filter(has_text=alvo_nome)
-        if not linhas.count():
-            linhas = p.locator("[role=row], mat-row").filter(has_text=alvo_nome)
+        def achar():
+            # cada palavra do nome em qualquer ordem, sem diferenciar maiusculas
+            ls = p.locator("table tbody tr")
+            if not ls.count():
+                ls = p.locator("[role=row], mat-row")
+            for palavra in cliente.split():
+                ls = ls.filter(has_text=re.compile(re.escape(palavra), re.I))
+            return ls
+
+        linhas = achar()
+        paginas = 1
+        while not linhas.count() and paginas < 10:  # Previstos vem em paginas de 50: passa para a proxima
+            prox = p.locator("button[aria-label*='próxima' i], button[aria-label*='proxima' i], button[aria-label*='next' i], "
+                             ".mat-paginator-navigation-next, .mat-mdc-paginator-navigation-next, li.pagination-next a, "
+                             "a[aria-label*='next' i], a[aria-label*='próxima' i]").first
+            if not prox.count():
+                out["paginacao"] = "nao achei o botao de proxima pagina"
+                break
+            try:
+                if prox.is_disabled() or "disabled" in (prox.get_attribute("class") or ""):
+                    break
+                prox.click(timeout=10000)
+            except Exception as e:  # noqa: BLE001
+                out["paginacao"] = f"falhou ao trocar de pagina: {type(e).__name__}"
+                break
+            c._calma()
+            paginas += 1
+            linhas = achar()
+        out["paginas_lidas"] = paginas
         out["linhas_com_o_nome"] = linhas.count()
         out["linhas_na_tela"] = p.locator("table tbody tr").count()
         if linhas.count() != 1:
