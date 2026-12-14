@@ -404,6 +404,41 @@ def _marcado(el: Any) -> Any:
         return None
 
 
+def _clicar_check(check: Any, p: Any) -> str:
+    """O check do Conexao e um input escondido (uex-input-checkbox) com um label visivel ao lado.
+    Tenta, nesta ordem: o label/caixa visivel, o proprio input forcado, e um clique por JS.
+    Para assim que o check aparece marcado (nunca clica duas vezes depois de marcar)."""
+    tentativas = []
+    caixa = check.locator("xpath=ancestor-or-self::uex-input-checkbox[1]")
+    rotulo = caixa.locator("label, .media-left") if caixa.count() else check.locator("xpath=following-sibling::label")
+    if rotulo.count():
+        try:
+            rotulo.first.click(timeout=5000)
+            tentativas.append("label")
+            p.wait_for_timeout(800)
+            if _marcado(check) is True:
+                return "label"
+        except Exception as e:
+            tentativas.append(f"label falhou ({type(e).__name__})")
+    try:
+        check.click(timeout=5000, force=True)
+        tentativas.append("forcado")
+        p.wait_for_timeout(800)
+        if _marcado(check) is True:
+            return "forcado"
+    except Exception as e:
+        tentativas.append(f"forcado falhou ({type(e).__name__})")
+    try:
+        check.evaluate("e => e.click()")
+        tentativas.append("js")
+        p.wait_for_timeout(800)
+        if _marcado(check) is True:
+            return "js"
+    except Exception as e:
+        tentativas.append(f"js falhou ({type(e).__name__})")
+    return "; ".join(tentativas)
+
+
 def testar_eoc(cliente: str, clicar: bool = True, os_codigo: str = "", data: str = "") -> dict[str, Any]:
     """Teste pedido por De (14/12): em PREVISTOS acha a linha do cliente e marca o check EOC.
     Deixa sair so a 1a gravacao em order_service e anota metodo, caminho e formato do corpo."""
@@ -542,7 +577,7 @@ def testar_eoc(cliente: str, clicar: bool = True, os_codigo: str = "", data: str
             return out
         c.liberar_eoc = True
         try:
-            check.click(timeout=10000)
+            out["clique"] = _clicar_check(check, p)
             p.wait_for_timeout(5000)
         finally:
             c.liberar_eoc = False
