@@ -398,6 +398,7 @@ def _marcado(el: Any) -> Any:
     try:
         return el.evaluate("""e => { const i = e.matches('input') ? e : e.querySelector('input[type=checkbox]');
             if (i) return i.checked; const a = e.getAttribute('aria-checked'); if (a) return a === 'true';
+            const t = (e.innerText || '').trim(); if (t === 'check_box') return true; if (t === 'check_box_outline_blank') return false;
             return /checked/.test(e.className || '') }""")
     except Exception:
         return None
@@ -431,6 +432,14 @@ def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
                 ls = ls.filter(has_text=re.compile(re.escape(palavra), re.I))
             return ls
 
+        try:  # mostra 150 por pagina (select do rodape), antes de paginar
+            sel = p.locator("select.form-control").filter(has=p.locator("option", has_text=re.compile(r"^\s*150\s*$"))).last
+            if sel.count():
+                sel.select_option("150")
+                c._calma()
+                out["por_pagina"] = 150
+        except Exception as e:  # noqa: BLE001
+            out["por_pagina"] = f"nao consegui trocar: {type(e).__name__}"
         linhas = achar()
         paginas = 1
         while not linhas.count() and paginas < 10:  # Previstos vem em paginas de 50: passa para a proxima
@@ -449,6 +458,8 @@ def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
             prox = p.locator("button[aria-label*='próxima' i], button[aria-label*='proxima' i], button[aria-label*='next' i], "
                              ".mat-paginator-navigation-next, .mat-mdc-paginator-navigation-next, li.pagination-next a, "
                              "a[aria-label*='next' i], a[aria-label*='próxima' i], [title*='próxima' i], [title*='next' i]").first
+            if not prox.count():
+                prox = p.get_by_role("button", name=re.compile(r"pr[óo]xima p[áa]gina", re.I)).first
             if not prox.count():
                 prox = p.get_by_text(re.compile(r"^\s*(›|»|>|próxima|proxima|próximo|proximo|carregar mais|ver mais|mostrar mais)\s*$", re.I)).first
             if not prox.count():
@@ -482,6 +493,18 @@ def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
             return out
         linha = linhas.first
         checks = linha.locator(_CHECK)
+        try:  # coluna "EOC" pelo cabecalho da tabela; o check e um link com icone (check_box / check_box_outline_blank)
+            cab = p.locator("table thead th").all_inner_texts()
+            out["colunas"] = [" ".join(t.split())[:20] for t in cab]
+            idx = next((i for i, t in enumerate(cab) if re.search(r"\bEOC\b", t, re.I)), None)
+            if idx is not None:
+                celula = linha.locator("td").nth(idx)
+                alvo = celula.locator("a, button, input[type=checkbox], mat-checkbox, [role=checkbox]")
+                if alvo.count():
+                    checks = alvo
+                    out["coluna_eoc"] = idx
+        except Exception:
+            pass
         out["checks_na_linha"] = checks.count()
         try:  # estrutura da linha (tags e classes, sem texto) para ajustar se precisar
             out["estrutura_da_linha"] = linha.evaluate(
