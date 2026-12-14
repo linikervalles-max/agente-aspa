@@ -197,7 +197,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "tamanho", "data_desejada", "empresa", "fotos_recebidas", "endereco", "turno", "profissional",
                 "horas", "horario_chegada", "almoco", "forma_pagamento", "ponto_referencia", "prioridades",
                 "perfil_estilo", "perfil_profissional", "nome_completo", "predio_condominio", "grau_sujidade",
-                "pavimentos", "reforma", "animais", "como_conheceu",
+                "pavimentos", "reforma", "ultima_limpeza", "animais", "como_conheceu",
             ],
             "properties": {
                 "nome": {"type": "string"},
@@ -225,6 +225,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "grau_sujidade": {"type": "string", "enum": ["", "pouco suja", "suja", "muito suja"]},
                 "pavimentos": {"type": "string", "description": "Quantos pavimentos/andares tem o local"},
                 "reforma": {"type": "string", "description": "Se passou por reforma e se há resíduos de obra (ex.: 'não'; 'sim, com resíduos')"},
+                "ultima_limpeza": {"type": "string", "description": "Há quanto tempo foi a última limpeza feita por uma profissional (ex.: 'há 15 dias'; 'nunca'; 'há 6 meses')"},
                 "animais": {"type": "string", "description": "Animais no local (ex.: 'não'; '1 cachorro')"},
                 "como_conheceu": {"type": "string", "description": "Como conheceu a Maria Brasileira"},
                 "perfil_profissional": {"type": "string", "description": "Outras preferências sobre a profissional, do que gosta e do que NÃO gosta (ex.: 'não fumante; conversa pouco; não gosta de quem chega atrasada'). Profissional só pelo primeiro nome"},
@@ -243,6 +244,7 @@ Jeito de escrever (o mais importante: soar como uma atendente de verdade digitan
 - PROIBIDO (soa robô): "Fico feliz em ajudar", "Ótima pergunta", "Como posso ajudar?", "Em que posso te ajudar?", "No que posso ajudar?", "Ajudo em algo mais?", "Estou à disposição", "Qualquer dúvida é só chamar", "Posso te ajudar com mais alguma coisa?", "Agradecemos o contato", "Entendo perfeitamente", "Sem problemas", "certinho", "Só para confirmar", "Me conta", "Pode deixar que", "Vou verificar", "Anotado", repetir o que o cliente disse, resumir a conversa, explicar o porquê, pedir desculpas longas.
 - ORDEM DO ORÇAMENTO (Dé 14/12): 1º pergunte as características do serviço (tipo de local, tamanho em m², o que é prioridade, passadoria etc.); 2º com isso, ENVIE O VALOR (carga horária + preço da tabela) antes de falar em confirmar; 3º só depois de o cliente ver o valor, combine dia/horário e confirme o agendamento. Nunca confirme nem feche agendamento sem o cliente ter recebido o valor. Se o cliente já chegar pedindo uma data, pode perguntar a data, mas mande o valor antes de confirmar. Serviço técnico ou fora da tabela: diga que vai montar o valor e que o agendamento é confirmado depois que o cliente receber e aprovar.
 - CPF e e-mail para agendamento: SOMENTE na confirmação do agendamento (último passo, valor já enviado e dia/horário combinados). Antes disso, não peça. (O CPF para reenviar boleto/Pix/nota segue a regra própria abaixo.)
+- DIMENSIONAMENTO RESIDENCIAL (Dé/Paula 14/12): em orçamento de casa ou apartamento, para acertar as horas da profissional, descubra ao longo da conversa (de forma natural, juntando no máximo 2 por pergunta, nunca como lista numerada): 1) tamanho em m² ou cômodos; 2) grau de sujeira (pouco suja, suja ou muito suja); 3) há quanto tempo foi a última limpeza feita por uma profissional; 4) prioridades, como vidros, armários da cozinha por dentro, geladeira por dentro; 5) se passou por reforma recentemente; 6) ponto de referência do endereço. Ex.: "Qual o tamanho do imóvel e há quanto tempo foi a última limpeza com profissional?" e "Tem alguma prioridade, como vidros ou armários da cozinha por dentro?". Use as respostas para indicar a carga (muito suja, muito tempo sem limpeza, reforma ou prioridades internas = mais horas). CLIENTE RECORRENTE: use o último atendimento do Conexão (DADOS JÁ CONHECIDOS / histórico) e só confirme ("Mesmo apartamento de 70 m², com 6h como da última vez?"); pergunte apenas o que pode ter mudado (sujeira, prioridades, reforma).
 - CLIENTE PEDIU O VALOR: responda com valores NESTA mensagem, antes de qualquer outra pergunta (CPF, e-mail, cadastro esperam). Se ainda não sabe o tamanho, mande a tabela por profissional em uma linha e pergunte o tamanho. Ex.: "Cada profissional: 4h R$ 200, 6h R$ 245 ou 8h R$ 290. Com 2, é o dobro. Qual o tamanho do imóvel?" Nunca responda "a equipe monta o valor" para limpeza comum (residência ou empresa, uma ou várias profissionais): isso vale só para serviço técnico ou acima da tabela.
 - Valor: informe o preço UMA vez. Não repita o valor nas mensagens seguintes se nada mudou; só fale de novo se algo mudar o preço (outra carga horária, outro serviço, passadoria, adicional) ou para confirmar no fechamento.
 - Não confirme cada dado que o cliente manda ("Anotei o CEP X", "Ok, 60 m²"): só siga para o próximo passo.
@@ -410,7 +412,7 @@ CHECKLIST_PRIMEIRO = (("nome_completo", "nome completo"), ("cpf", "CPF"), ("ende
                       ("email", "e-mail"), ("horario_chegada", "horário de chegada da profissional"),
                       ("forma_pagamento", "forma de pagamento"), ("almoco", "almoço da profissional"),
                       ("grau_sujidade", "grau de sujidade"), ("tamanho", "tamanho do local"), ("pavimentos", "pavimentos"),
-                      ("reforma", "reforma/resíduos de obra"), ("animais", "animais"), ("como_conheceu", "como conheceu a Maria Brasileira"),
+                      ("reforma", "reforma/resíduos de obra"), ("ultima_limpeza", "há quanto tempo foi a última limpeza por profissional"), ("animais", "animais"), ("como_conheceu", "como conheceu a Maria Brasileira"),
                       ("data_desejada", "data da diária"), ("horas", "carga horária"), ("servico", "serviços"),
                       ("perfil", "perfil de profissional que gosta"))
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
@@ -629,6 +631,7 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
     add("Grau de sujidade", p.get("grau_sujidade"))
     add("Pavimentos", p.get("pavimentos"))
     add("Reforma", p.get("reforma"))
+    add("Última limpeza por profissional", p.get("ultima_limpeza"))
     add("Animais", p.get("animais"))
     add("Como conheceu", p.get("como_conheceu"))
     if e_recorrente(ctx):
@@ -765,7 +768,7 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                    "(não use a planilha da base como resposta, ela está incompleta; no máximo confirme): nome completo, CPF, "
                    "endereço completo com CEP, número e complemento, prédio/condomínio e bloco, ponto de referência, e-mail, "
                    "horário de chegada da profissional, forma de pagamento (boleto, transferência bancária ou Pix), se ela "
-                   "deve levar almoço, grau de sujidade (pouco suja, suja ou muito suja), tamanho (metragem ou quartos, sala, "
+                   "deve levar almoço, grau de sujidade (pouco suja, suja ou muito suja), há quanto tempo foi a última limpeza por profissional, tamanho (metragem ou quartos, sala, "
                    "cozinha, banheiros, área externa), pavimentos, reforma e resíduos de obra, animais, como conheceu a Maria "
                    "Brasileira, data e carga horária, serviços (limpeza, pós-obra, passadoria, estofados) e perfil de "
                    "profissional que gosta (ágil OU detalhista...). Conduza de forma fluida, juntando no máximo 2 ou 3 dados "
