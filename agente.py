@@ -53,7 +53,7 @@ PROMESSA_DE_RETORNO = re.compile(
     r"|\b(a equipe|a gente|nossa equipe)\s+(confirma|retorna|te chama|avalia|te manda|te envia)\b"
     # caso Rafaelly (14/12): "Vou encaminhar o agendamento ... e confirmo aqui" nao transferiu
     r"|\b(vou|vamos|já vou)\s+(encaminhar|repassar|registrar|agendar|marcar|reservar|lançar|passar)\b"
-    r"|\b(encaminho|repasso|registro|agendo|reservo)\b|\b(j[áa] |logo |e )?confirmo (aqui|por aqui|com voc[êe])\b", re.IGNORECASE)
+    r"|\b(encaminho|repasso|agendo|reservo)\b|\b(j[áa] |logo |e )?confirmo (aqui|por aqui|com voc[êe])\b", re.IGNORECASE)
 # Despedida sem pergunta (ex.: "Ótima tarde para você!") em conversa com servico = fim: vai para a equipe.
 DESPEDIDA = re.compile(
     r"\b([óo]tim[oa]|bo[am]|excelente|lind[oa])\s+(tarde|noite|dia|semana|fim de semana|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)"
