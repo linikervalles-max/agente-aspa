@@ -157,7 +157,9 @@ def test_conversa_parada_ha_muito_tempo_recomeca():
     assert len(ctx2["historico"]) == 2 and ctx2["anterior"]["terminou"] == "parada"
 
 
-def test_mensagem_depois_de_transferir_e_atendimento_novo():
+def test_mensagem_depois_de_transferir_e_atendimento_novo(monkeypatch):
+    import agente as _agm
+    monkeypatch.setattr(_agm, "MIN_APOS_TRANSFERENCIA", 0)
     # O Aspa encerra o bot ao receber a variable: o que volta depois e conversa nova.
     cli = ClienteFalso([decisao(["Vou te passar pro RH."], destino="candidata", resumo="quer vaga"),
                         decisao(["Recebi, tudo certo por aqui."])])
@@ -424,7 +426,9 @@ def test_combinado_sem_servico_nao_transfere():
     assert not out.get("variable")
 
 
-def test_endereco_de_atendimento_anterior_nao_e_pedido_de_novo():
+def test_endereco_de_atendimento_anterior_nao_e_pedido_de_novo(monkeypatch):
+    import agente as _agm
+    monkeypatch.setattr(_agm, "MIN_APOS_TRANSFERENCIA", 0)
     cli = ClienteFalso([decisao(["Já estou passando pra agendar."], destino="orcamento", servico="diária 6h",
                                 endereco="Rua Pernambuco, 100, ap 2, Savassi, BH", bairro="Savassi", cidade="Belo Horizonte"),
                         decisao(["É no mesmo endereço, na Rua Pern***, no Savassi?"])])
@@ -444,7 +448,9 @@ def test_mensagem_repetida_na_rajada_e_detectada():
     assert not _repetida("Qual o serviço: limpeza da casa ou passadoria?", ja)
 
 
-def test_preferencias_do_cliente_sao_lembradas_e_sugeridas():
+def test_preferencias_do_cliente_sao_lembradas_e_sugeridas(monkeypatch):
+    import agente as _agm
+    monkeypatch.setattr(_agm, "MIN_APOS_TRANSFERENCIA", 0)
     cli = ClienteFalso([decisao(["Ótimo! Já estou passando para agendar."], destino="orcamento", servico="diária 6h",
                                 turno="manhã", profissional="Evelyn", endereco="Rua A, 10, Eldorado, Contagem"),
                         decisao(["A diária de 6h de manhã, como da última vez?"])])
@@ -516,3 +522,17 @@ def test_retomada_no_dia_seguinte_transfere_e_nao_recumprimenta():
     assert out["context"]["pedido"]["servico"] == "limpeza residencial"
     assert _ag.tem_pergunta(["Oi! Tudo bem por aí? Já encaminhei."]) is False
     assert _ag._menos_robo(["Oi, Liniker! Tudo bem por aí? Em que dia você quer?"], [{"de": "agente", "texto": "x"}]) == ["Em que dia você quer?"]
+
+
+def test_mensagem_logo_apos_transferir_nao_zera_a_conversa():
+    # caso Liniker (14/12): Aspa nao encerrou o bot; "ok, pode confirmar" logo depois recomecava do zero
+    d1 = decisao(["Estou encaminhando para confirmar o agendamento e te retorno por aqui."], servico="limpeza residencial",
+                 data_desejada="quarta 16/12")
+    out = AgenteAspa(cliente=ClienteFalso([d1]), documento="doc").processar(corpo("pode"))
+    assert out.get("variable") == "orcamento"
+    cli = ClienteFalso([decisao(["Já está com a equipe."])])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("ok, pode confirmar", context=out["context"]))
+    ctx = out["context"]
+    assert ctx["pedido"]["data_desejada"] == "quarta 16/12" and len(ctx["historico"]) >= 4
+    assert "já foi encaminhada" in json.dumps(cli.chamadas[0], ensure_ascii=False)
+    assert out.get("variable") == "orcamento"

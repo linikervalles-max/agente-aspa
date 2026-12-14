@@ -71,6 +71,9 @@ HORAS_RETOMADA = float(os.environ.get("AGENTE_HORAS_RETOMADA", "72"))
 # Se uma mensagem volta ao agente depois disso, e um atendimento NOVO (0 = recomeca na hora).
 # So vale aumentar se o fluxo do Aspa nao encerrar o bot ao receber a variable.
 HORAS_APOS_TRANSFERENCIA = float(os.environ.get("AGENTE_HORAS_APOS_TRANSFERENCIA", "0"))
+# Caso Liniker (14/12): o Aspa nao encerrou o bot apos a variable e o cliente seguiu escrevendo; zerar o contexto
+# fazia a Mari recomecar do zero a cada mensagem. Mensagem ate este tempo apos transferir = mesma conversa.
+MIN_APOS_TRANSFERENCIA = float(os.environ.get("AGENTE_MIN_APOS_TRANSFERENCIA", "30"))
 # Aviso de privacidade (LGPD): vai uma vez por contato, junto da primeira resposta, sem "como posso ajudar".
 AVISO_PRIVACIDADE = os.environ.get(
     "AGENTE_AVISO_PRIVACIDADE",
@@ -531,7 +534,8 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
     ultima = ctx.get("ultima_em") or 0
     desde = (agora - ultima) if ultima else 0
     parada = ultima and desde > HORAS_CONVERSA_NOVA * 3600
-    transferida_ha_tempo = ctx.get("transferido") and (not ultima or desde > HORAS_APOS_TRANSFERENCIA * 3600)
+    transferida_ha_tempo = ctx.get("transferido") and (
+        not ultima or desde > max(HORAS_APOS_TRANSFERENCIA * 3600, MIN_APOS_TRANSFERENCIA * 60))
     if not (transferida_ha_tempo or parada):
         if ctx.get("anterior") and not ctx.get("conhecidos"):
             anteriores: dict[str, Any] = {}
@@ -740,8 +744,9 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
         estado += "Conversa em andamento: NÃO cumprimente de novo, não diga oi/boa tarde.\n"
     if ctx.get("transferido"):
         estado += (f"ATENÇÃO: esta conversa já foi encaminhada à equipe ({ctx['transferido']}). "
-                   "Não repita o que já disse. Responda curto, só ao que o cliente trouxe de novo, "
-                   "com prazo honesto, e mantenha o mesmo destino.\n")
+                   "NÃO recomece, não cumprimente e não pergunte de novo o que já está no histórico. Se for só confirmação "
+                   "ou 'ok', diga em poucas palavras que já está com a equipe. Responda curto, só ao que o cliente trouxe "
+                   "de novo, com prazo honesto, e mantenha o mesmo destino.\n")
     estado += "Dados do pedido já coletados: " + json.dumps(ctx["pedido"], ensure_ascii=False, sort_keys=True)
     if ctx.get("conhecidos"):
         estado += ("\nDADOS JÁ CONHECIDOS deste cliente (de atendimentos anteriores): " + json.dumps(
@@ -1582,6 +1587,8 @@ class AgenteAspa:
         encerrou = not tem_pergunta(textos) and (decisao.get("conversa_encerrada") or PROMESSA_DE_RETORNO.search(tudo)
                                         or decisao.get("cliente_fechou")
                                          or (DESPEDIDA.search(tudo) and (ctx["pedido"].get("servico") or "")))
+        if destino == "continuar" and ctx.get("transferido") and not tem_pergunta(textos):
+            destino = ctx["transferido"]  # ja encaminhada e o Aspa nao encerrou o bot: transfere de novo
         if destino == "continuar" and encerrou:
             # O agente nao consegue mandar mensagem sozinho depois: quem promete retorno e PARA de conversar
             # (sem nenhuma pergunta ao cliente) deixaria o cliente esperando, entao passa para a equipe.
