@@ -304,7 +304,7 @@ def restricoes(texto: str | None) -> dict:
     """Le as Consideracoes e as Observacoes da ficha (uso interno, nunca vai ao cliente). Regras conhecidas:
     somente empresa/residencia, so manha/tarde, "ate as 14h" (sem tarde), nao passa.
     "desconhecido" = sobrou texto que nao bate com nenhuma regra (a equipe confere ao fechar)."""
-    r: dict = {"tipo": None, "sem_turnos": set(), "sem_passar": False, "desconhecido": False}
+    r: dict = {"tipo": None, "sem_turnos": set(), "sem_passar": False, "desconhecido": False, "limite_hora": None}
     t = _sem_acento(texto or "").strip()
     if not t:
         return r
@@ -324,16 +324,33 @@ def restricoes(texto: str | None) -> dict:
         if m:
             entendeu = True
             hora = int(m.group(2))
-            if hora <= 14:
-                r["sem_turnos"] |= {"tarde", "noite"}
-            elif hora < 18:
-                r["sem_turnos"] |= {"noite"}
-                r["desconhecido"] = True  # tarde em parte: a equipe confere
-            elif hora < 22:
+            if hora < 22:
+                # limite de termino: o atendimento (inicio do turno + horas contratadas) nao pode passar disso
+                r["limite_hora"] = min(hora, r.get("limite_hora") or 24)
                 r["sem_turnos"] |= {"noite"}
         if not entendeu:
             r["desconhecido"] = True
     return r
+
+
+def termino_previsto(turnos: list[str], duracao_h: Any = None) -> float:
+    """Hora prevista de termino: inicio do 1o turno pedido + horas contratadas (+1h de almoco acima de 6h).
+    Sem a carga informada: manha+tarde = 8h, um turno so = 4h."""
+    inicio = {"manha": _hora_env("AGENTE_INICIO_MANHA", 8), "tarde": _hora_env("AGENTE_INICIO_TARDE", 13),
+              "noite": _hora_env("AGENTE_INICIO_NOITE", 18)}
+    ordem = [t for t in ("manha", "tarde", "noite") if t in (turnos or ["manha"])] or ["manha"]
+    try:
+        dur = float(duracao_h) if duracao_h not in (None, "", 0, "0") else (8.0 if len(ordem) > 1 else 4.0)
+    except (TypeError, ValueError):
+        dur = 8.0 if len(ordem) > 1 else 4.0
+    return inicio[ordem[0]] + dur + (1 if dur > 6 else 0)
+
+
+def _hora_env(nome: str, padrao: float) -> float:
+    try:
+        return float(os.environ.get(nome, padrao))
+    except ValueError:
+        return padrao
 
 
 def _parecido(a: str, b: str) -> bool:
@@ -406,6 +423,8 @@ def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: li
             return "perfil"
         rest = restricoes(p.get("consideracoes"))
         if set(pedidos) & rest["sem_turnos"]:
+            return "nao_atende"
+        if rest["limite_hora"] is not None and termino_previsto(pedidos, perfil.get("duracao_h")) > rest["limite_hora"]:
             return "nao_atende"
         if perfil.get("precisa_passar") and rest["sem_passar"]:
             return "perfil"

@@ -331,7 +331,10 @@ def test_historico_no_cadastro():
 
 def test_consideracoes_da_ficha():
     r = cx.restricoes("Somente empresa, atende até as 14 h")
-    assert r["tipo"] == "empresa" and r["sem_turnos"] == {"tarde", "noite"} and not r["desconhecido"]
+    assert r["tipo"] == "empresa" and r["limite_hora"] == 14 and not r["desconhecido"]
+    # termina ate 14h: manha 4h (12h) e 6h (14h) cabem; 8h (8+8+1 almoco = 17h) e tarde nao
+    assert cx.termino_previsto(["manha"], 4) == 12 and cx.termino_previsto(["manha", "tarde"], 6) == 14
+    assert cx.termino_previsto(["manha", "tarde"], 8) == 17 and cx.termino_previsto(["tarde"], 4) == 17
     assert cx.restricoes("Só residência. Não passa roupa")["sem_passar"] is True
     assert cx.restricoes("Gosta de ouvir música")["desconhecido"] is True
     assert cx.restricoes("")["desconhecido"] is False
@@ -340,6 +343,8 @@ def test_consideracoes_da_ficha():
     # tarde: Ana nao atende; casa: Ana fora do perfil
     assert cx.calcular_vagas(QUINTA, ["tarde"], {"tipo": "empresa"}, profs, [], TURNOS, alvo="Ana")["alvo"] == "nao_atende"
     assert cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "residencial"}, profs, [], TURNOS, alvo="Ana")["alvo"] == "perfil"
+    assert cx.calcular_vagas(QUINTA, ["manha", "tarde"], {"tipo": "empresa", "duracao_h": 6}, profs, [], TURNOS, alvo="Ana")["alvo"] == "livre"
+    assert cx.calcular_vagas(QUINTA, ["manha", "tarde"], {"tipo": "empresa", "duracao_h": 8}, profs, [], TURNOS, alvo="Ana")["alvo"] == "nao_atende"
     r = cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "empresa"}, profs, [], TURNOS)
     assert r["livres"] == 2 and "Rita" in r["com_observacao"] and "Ana" not in r["com_observacao"]
     t = cx.descrever_vagas("2026-12-17", ["manha"], {"resultado": "ha_vaga", "sugestoes": ["Ana", "Rita"],

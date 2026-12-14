@@ -177,7 +177,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
         "consulta_agenda": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["data", "turnos", "precisa_passar", "profissional"],
+            "required": ["data", "turnos", "precisa_passar", "profissional", "duracao_h"],
             "description": "Pré-checagem de vaga ANTES de responder, quando o cliente quer saber se tem disponibilidade "
                            "num dia (ou já disse o dia que quer). data vazia = não precisa. Só quando o estado diz "
                            "\"Consulta de vagas LIGADA\".",
@@ -186,6 +186,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                 "turnos": {"type": "array", "items": {"type": "string", "enum": ["manha", "tarde", "noite"]},
                            "description": "Diária de 8h ou 6h = manha e tarde. 4h = o turno que o cliente quer. Cliente não disse o turno = lista vazia (consultamos manhã e tarde)."},
                 "precisa_passar": {"type": "boolean", "description": "true se a diária consultada é de PASSADORIA (serviço separado; limpeza e passadoria nunca na mesma diária)"},
+                "duracao_h": {"type": "integer", "description": "Horas da diária que o cliente quer (4, 6 ou 8); 0 se ainda não sabe."},
                 "profissional": {"type": "string", "description": "Nome da profissional que o cliente pediu ou citou, como ele escreveu (com sobrenome, se disse; ex.: 'Francisca' ou 'Francisca Souza'); vazio se não citou. Se o cliente voltar a falar dela depois, repita o nome."},
             },
         },
@@ -1320,7 +1321,8 @@ class AgenteAspa:
         if not tipo:
             tipo = conexao_db.tipo_cliente(cli.get("tipo"), *[l.get("tipo") for l in locais[:1]])
         perfil = {"tipo": tipo, "aceita_fumante": cli.get("aceita_fumante"), "animais": cli.get("animais"),
-                  "precisa_passar": bool(pedido_ag.get("precisa_passar"))}
+                  "precisa_passar": bool(pedido_ag.get("precisa_passar")),
+                  "duracao_h": pedido_ag.get("duracao_h") or None}
         turnos = [t for t in pedido_ag.get("turnos") or [] if t]
         # cliente nao disse o turno: consulta manha e tarde separadas (a 2a usa o dia ja lido)
         grupos = [turnos] if turnos else [["manha"], ["tarde"]]
