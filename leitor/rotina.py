@@ -373,7 +373,7 @@ class Rotina:
         try:
             hoje = self.agora().date()
             for pid in ids:
-                ficha = s.objeto(s._chamar(self.get, f"{s.API}/providers/{int(pid)}"))
+                ficha = s.achatar_ficha(s._chamar(self.get, f"{s.API}/providers/{int(pid)}"))
                 if ficha:
                     linha = s.linha_profissional({"id": pid}, None, ficha, hoje)
                     self.banco.gravar_ficha(linha)

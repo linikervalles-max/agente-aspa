@@ -488,3 +488,22 @@ def test_ficha_com_nomes_de_campo_diferentes():
     assert l["consideracoes"] == "faz somente empresa" and l["observacoes"] == "x" and l["preferencia_id"] == 2 and l["preferencia"] == "Comercial"
     c = s.campos_da_ficha(ficha)
     assert c["cpf"] == "str" and "somente empresa" in c["provider_considerations"]
+
+
+def test_ficha_aninhada_em_provider_e_business_unit_provider():
+    from datetime import date as _d
+    corpo = {"provider": {"id": 93711, "name": "Vanusa", "cpf": "123", "service_preference": {"id": 2, "name": "Comercial"},
+                          "address": {"street": "Rua X"}, "skills": [{"name": "Passadeira"}]},
+             "business_unit_provider": {"considerations": "faz somente empresa, atende ate as 14 h",
+                                        "professional_observations": "", "observations": "Pontual"},
+             "meta": {"total": 1}}
+    f = s.achatar_ficha(corpo)
+    l = s.linha_profissional({"id": 93711}, None, f, _d(2026, 12, 14))
+    assert l["preferencia"] == "Comercial" and l["preferencia_id"] == 2
+    assert l["consideracoes"] == "faz somente empresa, atende ate as 14 h" and l["observacoes"] == "Pontual"
+    assert l["habilidades"] == ["Passadeira"]
+    c = s.campos_da_ficha(f)
+    assert c["provider.cpf"] == "str" and c["provider.address.street"] == "str"
+    assert "somente empresa" in c["business_unit_provider.considerations"]
+    assert "Comercial" in c["provider.service_preference.name"]
+    assert not any(k.startswith("meta") for k in c)

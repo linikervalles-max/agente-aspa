@@ -117,6 +117,49 @@ def objeto(corpo: Any) -> dict:
     return corpo if isinstance(corpo, dict) else {}
 
 
+def achatar_ficha(corpo: Any) -> dict:
+    """providers/{id} vem como {"provider": {...}, "business_unit_provider": {...}, "meta": {...}}.
+    Junta provider e business_unit_provider no primeiro nivel (provider primeiro; o outro so preenche o que falta)
+    e acrescenta cada subcampo com o caminho ("business_unit_provider.considerations"), ate 3 niveis."""
+    obj = objeto(corpo)
+    blocos = [obj.get(k) for k in ("provider", "business_unit_provider") if isinstance(obj.get(k), dict)]
+    if not blocos:
+        blocos = [obj]
+    plano: dict = {}
+    for b in blocos:
+        for k, v in b.items():
+            if plano.get(k) in (None, "", [], {}):
+                plano[k] = v
+
+    def descer(prefixo: str, d: dict, nivel: int) -> None:
+        for k, v in d.items():
+            caminho = f"{prefixo}.{k}" if prefixo else k
+            if prefixo:
+                plano.setdefault(caminho, v)
+            if isinstance(v, dict) and nivel < 3:
+                descer(caminho, v, nivel + 1)
+
+    descer("", {k: v for k, v in obj.items() if k != "meta"}, 0)
+    return plano
+
+
+def _textos(ficha: dict, trecho: str, preferido: str) -> Any:
+    """Todos os valores nao vazios de campos cujo nome contem `trecho` (o campo preferido primeiro), sem repetir."""
+    vistos, saida = set(), []
+    chaves = [preferido] + [k for k in ficha if trecho in k.lower().rsplit(".", 1)[-1] and k != preferido]
+    for k in chaves:
+        v = ficha.get(k)
+        if v in (None, "", [], {}) or isinstance(v, dict):
+            continue
+        chave = json.dumps(v, ensure_ascii=False, default=str).strip().lower()
+        if chave not in vistos:
+            vistos.add(chave)
+            saida.append(v)
+    if not saida:
+        return None
+    return saida[0] if len(saida) == 1 else " | ".join(_texto(v) or "" for v in saida)
+
+
 def nome_de(v: Any) -> str | None:
     if isinstance(v, dict):
         return v.get("name") or v.get("nome")
@@ -246,12 +289,8 @@ def linha_profissional(semana: dict, lista: dict | None, ficha: dict | None, hoj
         pref = next((v for k, v in ficha.items() if "prefer" in k.lower() and v not in (None, "", [])), None)
     if isinstance(pref, list) and pref:
         pref = pref[0]
-    consid = ficha.get("considerations")
-    if consid in (None, ""):
-        consid = next((v for k, v in ficha.items() if "consider" in k.lower() and v not in (None, "")), None)
-    observ = ficha.get("professional_observations")
-    if observ in (None, ""):
-        observ = next((v for k, v in ficha.items() if "observ" in k.lower() and v not in (None, "")), None)
+    consid = _textos(ficha, "consider", "considerations")
+    observ = _textos(ficha, "observ", "professional_observations")
     return {
         "id": int(semana.get("id") or lista.get("id") or ficha.get("id")),
         "nome": semana.get("name") or lista.get("name") or ficha.get("name"),
@@ -284,6 +323,8 @@ def campos_da_ficha(ficha: dict) -> dict:
     """Para a pagina de teste: nome de cada campo e, so nos campos uteis e nao sensiveis, um trecho do valor."""
     out = {}
     for k, v in (ficha or {}).items():
+        if isinstance(v, dict):
+            continue  # os subcampos ja aparecem com o caminho
         if _CAMPO_SENSIVEL.search(k) or not _CAMPO_UTIL.search(k):
             out[k] = type(v).__name__
         else:
@@ -377,7 +418,7 @@ def coletar_profissionais(get: Get, hoje: date, pausa: float = 0.2,
     progresso("profissionais: fichas", 0, len(ids))
     for pid in sorted(ids):
         progresso("profissionais: fichas", len(saida), len(ids))
-        ficha = objeto(_chamar(get, f"{API}/providers/{pid}"))
+        ficha = achatar_ficha(_chamar(get, f"{API}/providers/{pid}"))
         if pid not in por_id:  # sem grade na weekly_schedule: le a disponibilidade da ficha
             disp = _chamar(get, f"{API}/providers/availabilities/{pid}")
             por_id[pid] = {"id": pid, "provider_availability": disponibilidade_bruta(disp)}
