@@ -565,6 +565,20 @@ def cliente_fechou(ctx: dict[str, Any]) -> bool:
     return any(DESFECHO_FAVORAVEL.search(f) for f in falas)
 
 
+MARCA_CONFIRMOU_AGENDA = "✅ Cliente confirmou a agenda: marcar o check EOC na O.S. em Programados (Conexão)."
+_PERGUNTA_AGENDA = re.compile(r"profissional|atendimento|agend|hor[áa]rio|\b\d{1,2}h|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|amanh[ãa]|confirm", re.I)
+_SIM = re.compile(r"^\W*(sim|s|pode|pode sim|confirmo|confirmado|confirma|ok|okay|isso|claro|perfeito|combinado|certo|beleza|t[áa] bom|pode ser)\b", re.I)
+
+
+def confirmou_agenda(ctx: dict[str, Any]) -> bool:
+    """Cliente respondeu 'sim' a uma mensagem nossa de agenda (dia/horário/profissional) do atendimento anterior."""
+    rec = ctx.get("recentes") or []
+    if not rec or rec[-1].get("de") == "cliente" or not _PERGUNTA_AGENDA.search(rec[-1].get("texto", "")):
+        return False
+    falas = [h.get("texto", "") for h in ctx.get("historico") or [] if h.get("de") == "cliente"][:3]
+    return any(_SIM.search(f or "") for f in falas)
+
+
 def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
     """Quadro curto para a atendente (nunca vai ao cliente): o que foi coletado e o que fazer."""
     p = ctx.get("pedido") or {}
@@ -578,6 +592,8 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
     rec = ctx.get("recentes") or []
     if rec and rec[-1].get("de") != "cliente":
         add("Respondendo à nossa mensagem", f"{rec[-1].get('quando', '')} \"{rec[-1].get('texto', '')[:140]}\"")
+        if confirmou_agenda(ctx):
+            linhas.append(MARCA_CONFIRMOU_AGENDA)
     add("Empresa", p.get("empresa"))
     add("Serviço", " · ".join(x for x in (p.get("servico"), p.get("tipo_espaco"), p.get("tamanho")) if x))
     add("Data desejada", p.get("data_desejada"))

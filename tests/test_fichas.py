@@ -135,3 +135,9 @@ def test_cliente_respondendo_a_equipe_nao_recomeca_do_zero():
     assert "Respondendo à nossa mensagem" in quadro_resumo(r["context"] if isinstance(r["context"], dict) else
                                                            __import__("agente").ler_contexto(r["context"], "5531999990000"),
                                                            "alteracao_data", "5531999990000")
+    import agente
+    ctx = {"recentes": [{"de": "equipe", "texto": "A Daniela pode ir segunda às 12h?"}],
+           "historico": [{"de": "cliente", "texto": "Bom diaa"}, {"de": "cliente", "texto": "Sim"}]}
+    assert agente.MARCA_CONFIRMOU_AGENDA in agente.quadro_resumo(ctx, "alteracao_data", "5531999990000")
+    ctx["historico"] = [{"de": "cliente", "texto": "Não posso segunda"}]
+    assert agente.MARCA_CONFIRMOU_AGENDA not in agente.quadro_resumo(ctx, "alteracao_data", "5531999990000")
