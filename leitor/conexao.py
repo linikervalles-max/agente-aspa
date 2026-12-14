@@ -432,6 +432,17 @@ def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
                 ls = ls.filter(has_text=re.compile(re.escape(palavra), re.I))
             return ls
 
+        try:  # campo "Busca" do topo de Atendimentos: filtra pelo nome do cliente
+            busca = p.get_by_label(re.compile(r"^\s*Busca\s*$", re.I)).first
+            if not busca.count():
+                busca = p.locator("input[placeholder*='Busca' i], input[name*='search' i], input[formcontrolname*='search' i]").first
+            if busca.count():
+                busca.fill(cliente)
+                busca.press("Enter")
+                c._calma()
+                out["busca"] = "nome digitado no campo Busca"
+        except Exception as e:  # noqa: BLE001
+            out["busca"] = f"nao consegui usar a Busca: {type(e).__name__}"
         try:  # mostra 150 por pagina (select do rodape), antes de paginar
             sel = p.locator("select.form-control").filter(has=p.locator("option", has_text=re.compile(r"^\s*150\s*$"))).last
             if sel.count():
@@ -496,7 +507,8 @@ def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
         try:  # coluna "EOC" pelo cabecalho da tabela; o check e um link com icone (check_box / check_box_outline_blank)
             cab = p.locator("table thead th").all_inner_texts()
             out["colunas"] = [" ".join(t.split())[:20] for t in cab]
-            idx = next((i for i, t in enumerate(cab) if re.search(r"\bEOC\b", t, re.I)), None)
+            # cabecalho real: "E.O.C" (ha tambem "E.O.P", que nao e este)
+            idx = next((i for i, t in enumerate(cab) if re.sub(r"[\s.]", "", t).upper() == "EOC"), None)
             if idx is not None:
                 celula = linha.locator("td").nth(idx)
                 alvo = celula.locator("a, button, input[type=checkbox], mat-checkbox, [role=checkbox]")
