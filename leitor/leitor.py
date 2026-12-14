@@ -327,7 +327,8 @@ class _Pagina(BaseHTTPRequestHandler):
             if len(cliente) < 4:
                 self._enviar(400, "Informe ?cliente=Nome do cliente".encode(), "text/plain; charset=utf-8")
             else:
-                r = testar_eoc(cliente, clicar=not (q.get("so_conferir") or [""])[0])
+                r = testar_eoc(cliente, clicar=not (q.get("so_conferir") or [""])[0],
+                               os_codigo=(q.get("os") or [""])[0].strip(), data=(q.get("data") or [""])[0].strip())
                 self._enviar(200, json.dumps(r, ensure_ascii=False, indent=1, default=str).encode(), "text/plain; charset=utf-8")
         elif self.path.split("?")[0] == "/tentar-login" and ok and _ROTINA:
             self._enviar(200, _ROTINA.liberar_login().encode(), "text/plain; charset=utf-8")

@@ -404,12 +404,12 @@ def _marcado(el: Any) -> Any:
         return None
 
 
-def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
+def testar_eoc(cliente: str, clicar: bool = True, os_codigo: str = "", data: str = "") -> dict[str, Any]:
     """Teste pedido por De (14/12): em PREVISTOS acha a linha do cliente e marca o check EOC.
     Deixa sair so a 1a gravacao em order_service e anota metodo, caminho e formato do corpo."""
     from playwright.sync_api import sync_playwright
 
-    out: dict[str, Any] = {"cliente_procurado": cliente, "passos": []}
+    out: dict[str, Any] = {"cliente_procurado": cliente, "os": os_codigo, "data": data, "passos": []}
     pw = sync_playwright().start()
     c = Conexao(pw)
     try:
@@ -430,6 +430,10 @@ def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
                 ls = p.locator("[role=row], mat-row")
             for palavra in cliente.split():
                 ls = ls.filter(has_text=re.compile(re.escape(palavra), re.I))
+            if os_codigo:  # numero da O.S (coluna O.S) separa atendimentos do mesmo cliente
+                ls = ls.filter(has_text=re.compile(r"(^|\D)" + re.escape(os_codigo) + r"(\D|$)"))
+            if data:  # dd/mm/aaaa
+                ls = ls.filter(has_text=data)
             return ls
 
         try:  # campo "Busca" do topo de Atendimentos: filtra pelo nome do cliente
