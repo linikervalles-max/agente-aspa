@@ -66,6 +66,7 @@ MAX_HISTORICO = 30  # mensagens guardadas no context
 # O Aspa guarda o context por contato, mesmo depois de transferir. Conversa nova
 # comeca quando a anterior foi transferida ou ficou parada por este tempo.
 HORAS_CONVERSA_NOVA = float(os.environ.get("AGENTE_HORAS_CONVERSA_NOVA", "12"))
+HORAS_RETOMADA = float(os.environ.get("AGENTE_HORAS_RETOMADA", "72"))
 # Depois de uma transferencia (variable), o Aspa encerra o bot e leva a conversa para a equipe.
 # Se uma mensagem volta ao agente depois disso, e um atendimento NOVO (0 = recomeca na hora).
 # So vale aumentar se o fluxo do Aspa nao encerrar o bot ao receber a variable.
@@ -548,6 +549,10 @@ def iniciar_conversa_se_preciso(ctx: dict[str, Any], phone: str, agora: float) -
         novo["conhecidos"] = conhecidos
         if conhecidos.get("area"):
             novo["area"] = conhecidos["area"]  # nao reconsulta o CEP (AREA_VERSAO reconfere se a regra mudou)
+    if ctx.get("pedido") and not ctx.get("transferido") and desde < HORAS_RETOMADA * 3600:
+        # conversa so parada (sem transferir) ha pouco: o pedido continua valendo (caso Liniker 14/12:
+        # "pode confirmar o agendamento" no dia seguinte e a Mari perguntou o dia de novo)
+        novo["pedido"] = {**novo.get("pedido", {}), **{k: v for k, v in ctx["pedido"].items() if v}}
     if ctx.get("historico"):
         novo["anterior"] = {
             "terminou": "transferida para a equipe" if ctx.get("transferido") else "parada",
@@ -809,8 +814,10 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                        "(alteracao_data se muda data/horário/profissional de serviço já marcado; orcamento se fecha serviço novo). "
                        "Se a resposta for só um cumprimento, cumprimente e pergunte se é sobre a mensagem da equipe.")
     if ctx.get("anterior"):
-        estado += ("\nAtendimento anterior deste cliente (conversa já encerrada; só referência. NÃO cite o assunto "
-                   "dele a menos que o cliente toque nele): ") + json.dumps(
+        estado += ("\nAtendimento anterior deste cliente (só referência. NÃO cite o assunto dele a menos que o cliente "
+                   "toque nele. Se o cliente está RETOMANDO esse atendimento, como 'pode confirmar', 'ok', 'fechado', "
+                   "'pode agendar', continue exatamente de onde parou: não cumprimente como se fosse novo e não pergunte de "
+                   "novo o que já está lá; se ele confirmou, é desfecho: encaminhe para a equipe finalizar): ") + json.dumps(
             ctx["anterior"], ensure_ascii=False, sort_keys=True)
     if not os.environ.get("GOOGLE_MAPS_KEY"):
         estado += "\nGoogle Maps DESLIGADO: deixe consulta_mapa.tipo vazio e responda sem ele."
@@ -936,11 +943,27 @@ def _sem_preco_repetido(textos: list[str], historico: list[dict[str, Any]]) -> l
     return saida or textos
 
 
+# Cortesia ("Tudo bem?") nao e pergunta que espera resposta para seguir o atendimento (caso Liniker 14/12).
+CORTESIA = re.compile(r"\b(tudo (bem|certo|joia|tranquilo)( (por a[ií]|com voc[êe]|contigo))?|como (vai|voc[êe] est[áa])( por a[ií])?)\s*\?",
+                      re.IGNORECASE)
+_SAUDACAO = re.compile(r"^\s*(oi|ol[áa]|bom dia|boa tarde|boa noite)(,?\s+(bom dia|boa tarde|boa noite))?(,?\s+[A-ZÀ-Ú][\wÀ-ú]*)?\s*[!.,]*\s*"
+                       r"((tudo (bem|certo|joia|tranquilo)( (por a[ií]|com voc[êe]|contigo))?|como vai( por a[ií])?)\s*\?\s*)?", re.IGNORECASE)
+
+
+def tem_pergunta(textos: list[str]) -> bool:
+    return "?" in CORTESIA.sub("", " ".join(textos))
+
+
 def _menos_robo(textos: list[str], historico: list[dict[str, Any]]) -> list[str]:
     """Tira interjeicao de abertura ("Perfeito! ...") e excesso de emoji."""
     emoji_recente = any(_EMOJI.search(h["texto"]) for h in historico[-4:] if h.get("de") == "agente")
+    ja_cumprimentou = any(h.get("de") == "agente" for h in historico)
     saida = []
     for i, t in enumerate(textos):
+        if ja_cumprimentou and i == 0:  # "Oi, Fulano! Tudo bem?" so na 1a mensagem da conversa
+            sem = _SAUDACAO.sub("", t, count=1).strip()
+            if sem and sem != t.strip() and len(sem.split()) >= 2:
+                t = sem[0].upper() + sem[1:]
         sem_ajuda = _OFERTA_AJUDA.sub("", t).strip()
         if sem_ajuda and sem_ajuda != t.strip():
             t = sem_ajuda
@@ -1539,7 +1562,10 @@ class AgenteAspa:
             ctx["historico"].append({"de": "agente", "texto": t})
         ctx["_novas"] = ctx["historico"][-(len(textos) + 1):]
         ctx["historico"] = ctx["historico"][-MAX_HISTORICO:]
-        ctx["pedido"] = decisao.get("pedido") or ctx["pedido"]
+        novo_pedido = decisao.get("pedido") or {}
+        # campo que o modelo devolveu vazio nao apaga o que ja se sabia (ex.: pedido retomado de ontem)
+        ctx["pedido"] = {**(ctx.get("pedido") or {}), **{k: v for k, v in novo_pedido.items() if v not in ("", None, [], 0)}} \
+            if novo_pedido else ctx["pedido"]
         if (ctx["pedido"].get("nome") or "").strip():
             ctx["cliente_nome"] = ctx["pedido"]["nome"].strip()
 
@@ -1553,7 +1579,7 @@ class AgenteAspa:
         destino = decisao.get("destino", "continuar")
         tudo = " ".join(textos)
         # pelo contexto (De 14/12): a propria IA diz se a conversa acabou; as frases abaixo sao rede de seguranca
-        encerrou = "?" not in tudo and (decisao.get("conversa_encerrada") or PROMESSA_DE_RETORNO.search(tudo)
+        encerrou = not tem_pergunta(textos) and (decisao.get("conversa_encerrada") or PROMESSA_DE_RETORNO.search(tudo)
                                         or decisao.get("cliente_fechou")
                                          or (DESPEDIDA.search(tudo) and (ctx["pedido"].get("servico") or "")))
         if destino == "continuar" and encerrou:

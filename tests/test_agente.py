@@ -499,3 +499,20 @@ def test_encerrada_pelo_contexto_transfere_sem_frase_especial():
     d = {**decisao(["Qual o tamanho?"], servico="limpeza residencial"), "conversa_encerrada": True}
     out = AgenteAspa(cliente=ClienteFalso([d]), documento="doc").processar(corpo("ok"))
     assert "variable" not in out  # ainda perguntou algo: segue
+
+
+def test_retomada_no_dia_seguinte_transfere_e_nao_recumprimenta():
+    # caso Liniker (14/12): conversa parada desde ontem, cliente: "pode confirmar o agendamento"
+    import time as _t
+    import agente as _ag
+    d1 = decisao(["Para terça, 6h, R$ 245. Posso confirmar?"], servico="limpeza residencial", data_desejada="terça")
+    ag = AgenteAspa(cliente=ClienteFalso([d1]), documento="doc")
+    out = ag.processar(corpo("quero limpeza terça"))
+    ctx = out["context"]
+    ctx["ultima_em"] = _t.time() - 20 * 3600  # parada ha 20 h (> 12 h: conversa nova)
+    d2 = decisao(["Oi, Liniker! Tudo bem? Já estou encaminhando para confirmar o agendamento e te retorno por aqui."])
+    out = AgenteAspa(cliente=ClienteFalso([d2]), documento="doc").processar(corpo("perfeito pode confirmar o agendamento", context=ctx))
+    assert out.get("variable") == "orcamento"
+    assert out["context"]["pedido"]["servico"] == "limpeza residencial"
+    assert _ag.tem_pergunta(["Oi! Tudo bem por aí? Já encaminhei."]) is False
+    assert _ag._menos_robo(["Oi, Liniker! Tudo bem por aí? Em que dia você quer?"], [{"de": "agente", "texto": "x"}]) == ["Em que dia você quer?"]
