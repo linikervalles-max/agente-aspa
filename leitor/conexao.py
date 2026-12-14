@@ -434,11 +434,35 @@ def testar_eoc(cliente: str, clicar: bool = True) -> dict[str, Any]:
         linhas = achar()
         paginas = 1
         while not linhas.count() and paginas < 10:  # Previstos vem em paginas de 50: passa para a proxima
+            antes = p.locator("table tbody tr").count()
+            try:  # lista que carrega mais ao rolar
+                p.mouse.wheel(0, 20000)
+                p.evaluate("() => { window.scrollTo(0, document.body.scrollHeight); "
+                           "document.querySelectorAll('*').forEach(e => { if (e.scrollHeight > e.clientHeight + 50) e.scrollTop = e.scrollHeight; }); }")
+                p.wait_for_timeout(2500)
+            except Exception:
+                pass
+            if p.locator("table tbody tr").count() > antes:
+                paginas += 1
+                linhas = achar()
+                continue
             prox = p.locator("button[aria-label*='próxima' i], button[aria-label*='proxima' i], button[aria-label*='next' i], "
                              ".mat-paginator-navigation-next, .mat-mdc-paginator-navigation-next, li.pagination-next a, "
-                             "a[aria-label*='next' i], a[aria-label*='próxima' i]").first
+                             "a[aria-label*='next' i], a[aria-label*='próxima' i], [title*='próxima' i], [title*='next' i]").first
+            if not prox.count():
+                prox = p.get_by_text(re.compile(r"^\s*(›|»|>|próxima|proxima|próximo|proximo|carregar mais|ver mais|mostrar mais)\s*$", re.I)).first
+            if not prox.count():
+                prox = p.get_by_text(re.compile(rf"^\s*{paginas + 1}\s*$")).last  # numero da proxima pagina
             if not prox.count():
                 out["paginacao"] = "nao achei o botao de proxima pagina"
+                try:  # so rotulos curtos de botoes/links da tela (sem dados de clientes) para ajustar
+                    out["controles_na_tela"] = p.evaluate(
+                        "() => [...document.querySelectorAll('button, a, [role=button], li, select')].map(e => "
+                        "(e.tagName.toLowerCase() + ' ' + (e.getAttribute('aria-label') || e.getAttribute('title') || "
+                        "(e.innerText || '').trim()).slice(0, 25) + ' .' + String(e.className || '').split(' ')[0]))"
+                        ".filter(t => t.length < 60).slice(-40)")
+                except Exception:
+                    pass
                 break
             try:
                 if prox.is_disabled() or "disabled" in (prox.get_attribute("class") or ""):
