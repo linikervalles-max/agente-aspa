@@ -1473,6 +1473,10 @@ class AgenteAspa:
         ctx["historico"].append({"de": "agente", "texto": msg})
         ctx["_novas"] = ctx["historico"][-2:]
         saida: dict[str, Any] = {"context": ctx, "messages": [{"text": msg}]}
+        if not estado.startswith("erro"):
+            # De 14/12: confirmado e E.O.C pedido, a Mari encerra o atendimento (rota "encerrar" no Aspa)
+            saida["variable"] = os.environ.get("AGENTE_VARIABLE_EOC", "encerrar")
+            saida["summary"] = f"✅ Cliente confirmou o atendimento de {at['data'][8:10]}/{at['data'][5:7]}. A Mari marcou o E.O.C da O.S. {at['os']} e encerrou."
         if estado.startswith("erro"):
             # o leitor nem aceitou o pedido: a equipe marca à mão
             ctx["resumo_para_equipe"] = f"Cliente confirmou o atendimento. Marcar o E.O.C da O.S. {at['os']} em Previstos ({estado})."

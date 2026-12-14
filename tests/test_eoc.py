@@ -70,7 +70,7 @@ def test_agente_marca_e_responde(monkeypatch):
     ctx = {**_ctx(_hoje()), "pedido": {}}
     r = ag._confirmar_eoc(ctx, "Sim", "Sim", "5531999998888")
     assert r and "Atendimento confirmado" in r["messages"][0]["text"]
-    assert "variable" not in r
+    assert r["variable"] == "encerrar" and "79573" in r["summary"]
     assert pedidos and pedidos[0][0] == "79573"
     assert ag._confirmar_eoc(ctx, "Sim", "Sim", "5531999998888") is None  # 1 vez por conversa
 
