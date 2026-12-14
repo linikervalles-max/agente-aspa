@@ -12,6 +12,7 @@ Travas (todas ao mesmo tempo):
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 import logging
 import os
 import re
@@ -575,15 +576,48 @@ def testar_eoc(cliente: str, clicar: bool = True, os_codigo: str = "", data: str
         if not clicar:
             out["resultado"] = "achei a linha e o check (modo so conferir); nada foi marcado"
             return out
+        antes_barradas = len(c.reg.bloqueadas)
+        pedidos: list[str] = []
+
+        def _anota(req: Any) -> None:
+            try:
+                if req.resource_type in ("xhr", "fetch"):
+                    pedidos.append(f"{req.method} {urlsplit(req.url).path[:90]}")
+            except Exception:
+                pass
+
+        p.on("request", _anota)
+        dialogos: list[str] = []
+
+        def _dialogo(d: Any) -> None:  # confirm()/alert() do Conexao: anota e aceita so durante o clique do EOC
+            dialogos.append(f"{d.type}: {' '.join((d.message or '').split())[:150]}")
+            try:
+                d.accept() if c.liberar_eoc else d.dismiss()
+            except Exception:
+                pass
+
+        p.on("dialog", _dialogo)
         c.liberar_eoc = True
         try:
             out["clique"] = _clicar_check(check, p)
             p.wait_for_timeout(5000)
         finally:
             c.liberar_eoc = False
+            try:
+                p.remove_listener("request", _anota)
+            except Exception:
+                pass
+        out["pedidos_no_clique"] = pedidos[:20]
+        out["dialogos"] = dialogos
+        out["barradas_no_clique"] = [f"{b['metodo']} {b['caminho'][:90]}" for b in c.reg.bloqueadas[antes_barradas:]][:15]
+        try:  # botoes visiveis que pedem confirmacao (salvar/confirmar/ok/sim), sem clicar
+            bt = p.locator("button:visible, a.btn:visible").all_inner_texts()
+            out["botoes_de_confirmar_na_tela"] = sorted({" ".join(t.split())[:30] for t in bt
+                                                         if re.search(r"salvar|confirm|^ok$|^sim$|gravar|aplicar", t.strip(), re.I)})
+        except Exception:
+            pass
         out["depois_marcado"] = _marcado(check)
         out["gravacao"] = c.escritas
-        out["barradas_depois_do_clique"] = [f"{b['metodo']} {b['caminho'][:80]}" for b in c.reg.bloqueadas][-5:]
         resp = [r for r in c.reg.respostas if r.get("metodo") in ("POST", "PUT", "PATCH")][-2:]
         out["resposta_da_gravacao"] = [{"caminho": r.get("caminho"), "status": r.get("status"), "forma": r.get("forma")} for r in resp]
         try:
