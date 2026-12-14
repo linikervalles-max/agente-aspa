@@ -213,6 +213,19 @@ class _Pagina(BaseHTTPRequestHandler):
                 tel = (parse_qs(urlsplit(self.path).query).get("telefone") or [""])[0]
                 r = _ROTINA.pedir_cliente(tel)
                 self._enviar(200, json.dumps(r).encode(), "application/json")
+        elif self.path.split("?")[0] == "/fichas":
+            # para o agente (LEITOR_TOKEN): le a ficha de ate 3 profissionais antes de sugerir/confirmar
+            from urllib.parse import parse_qs, urlsplit
+            token = os.environ.get("LEITOR_TOKEN", "")
+            if not token or not _ROTINA:
+                self._enviar(503, b'{"erro": "consulta desligada"}', "application/json")
+            elif not hmac.compare_digest(self.headers.get("authorization", ""), f"Bearer {token}"):
+                self._enviar(401, b'{"erro": "token"}', "application/json")
+            else:
+                bruto = (parse_qs(urlsplit(self.path).query).get("ids") or [""])[0]
+                ids = [int(x) for x in bruto.split(",") if x.strip().isdigit()][:3]
+                r = _ROTINA.pedir_fichas(ids, limite=10)
+                self._enviar(200, json.dumps(r).encode(), "application/json")
         elif self.path.split("?")[0] == "/conferir-token":
             # para o /status do agente: so diz se o LEITOR_TOKEN bate (nao toca no Conexao)
             token = os.environ.get("LEITOR_TOKEN", "")

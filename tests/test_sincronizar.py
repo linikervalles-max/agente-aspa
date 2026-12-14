@@ -452,3 +452,29 @@ def test_historico_do_cliente_resume_e_confere_filtro():
     assert h["ultimo"] == "2026-11-20" and h["ultima_profissional"] == "Rita" and h["duracao_h"] == "6"
     itens.append(os_(4, "2026-11-21", 7, "Tarde", "X"))  # filtro ignorado pelo Conexao: nao usa
     assert s.historico_do_cliente(get, 9, _d(2026, 12, 11)) is None
+
+
+def test_fichas_pela_fila():
+    import threading
+
+    class Banco(BancoFalso):
+        def __init__(self):
+            super().__init__()
+            self.fichas = []
+
+        def gravar_ficha(self, p):
+            self.fichas.append(p)
+
+    api = ApiFalsa(clientes=0)
+    banco = Banco()
+    r = Rotina(banco, lambda: (api, lambda: None))
+    resposta = {}
+    t = threading.Thread(target=lambda: resposta.update(r.pedir_fichas([1, 2, 3, 4], limite=5)))
+    t.start()
+    for _ in range(50):
+        r.atender_fila()
+        if not t.is_alive():
+            break
+        time.sleep(0.05)
+    t.join()
+    assert "lidas" in resposta and len(banco.fichas) <= 3

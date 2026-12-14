@@ -357,6 +357,32 @@ class Rotina:
             self.estado["rodando"] = None
             s.PROGRESSO.clear()
 
+    def pedir_fichas(self, ids: list[int], limite: float = 10.0) -> dict:
+        """Fichas de ate 3 profissionais (antes de o agente sugerir/confirmar): 1 consulta leve por ficha."""
+        ids = [int(i) for i in ids][:3]
+        if not ids:
+            return {"lidas": 0}
+        pronto, resultado = threading.Event(), {}
+        self.fila.put((("fichas", ids), pronto, resultado))
+        if not pronto.wait(limite):
+            return {"erro": f"passou de {int(limite)} s"}
+        return resultado
+
+    def _ler_fichas(self, ids: list[int], resultado: dict) -> None:
+        lidas = 0
+        try:
+            hoje = self.agora().date()
+            for pid in ids:
+                ficha = s.objeto(s._chamar(self.get, f"{s.API}/providers/{int(pid)}"))
+                if ficha:
+                    self.banco.gravar_ficha(s.linha_profissional({"id": pid}, None, ficha, hoje))
+                    lidas += 1
+            resultado["lidas"] = lidas
+        except Exception as e:  # noqa: BLE001
+            resultado.update({"lidas": lidas, "erro": type(e).__name__})
+            if type(e).__name__ == "LoginFalhou":
+                self.falhas_login, self.ultima_falha = 3, self.agora()
+
     def pedir_cliente(self, telefone: str, limite: float = 10.0) -> dict:
         """Chamado pela thread da pagina. Espera ate `limite` segundos."""
         final = s.final_tel(telefone)
@@ -389,6 +415,10 @@ class Rotina:
                 continue
             if isinstance(telefone, tuple) and telefone[0] == "reativacao":
                 resultado.update(self.rodar_reativacao(telefone[1]))
+                pronto.set()
+                continue
+            if isinstance(telefone, tuple) and telefone[0] == "fichas":
+                self._ler_fichas(telefone[1], resultado)  # le e grava mesmo se o agente desistiu de esperar
                 pronto.set()
                 continue
             if isinstance(telefone, tuple) and telefone[0] == "dia":

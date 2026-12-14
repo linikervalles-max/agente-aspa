@@ -472,6 +472,7 @@ CREATE TABLE IF NOT EXISTS conexao_clientes (
     atualizado TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS conexao_clientes_finais ON conexao_clientes USING GIN (finais);
+ALTER TABLE conexao_profissionais ADD COLUMN IF NOT EXISTS ficha_em TIMESTAMPTZ;
 ALTER TABLE conexao_clientes ADD COLUMN IF NOT EXISTS historico JSONB;
 ALTER TABLE conexao_clientes ADD COLUMN IF NOT EXISTS historico_em TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS conexao_turnos (id TEXT PRIMARY KEY, nome TEXT NOT NULL);
@@ -613,6 +614,18 @@ class Banco:
                      json.dumps(c["locais"], ensure_ascii=False)))
             if completo and ids:
                 con.execute("DELETE FROM conexao_clientes WHERE NOT (id = ANY(%s))", (ids,))
+
+    def gravar_ficha(self, p: dict) -> None:
+        """Ficha de UMA profissional (consulta pontual): so os campos da ficha, sem mexer na grade semanal."""
+        with self._con() as con:
+            con.execute(
+                """UPDATE conexao_profissionais SET preferencia = COALESCE(%s, preferencia),
+                   preferencia_id = COALESCE(%s, preferencia_id), medo_animais = COALESCE(%s, medo_animais),
+                   habilidades = CASE WHEN %s THEN %s ELSE habilidades END,
+                   observacoes = %s, consideracoes = %s, ficha_em = now() WHERE id = %s""",
+                (p.get("preferencia"), None if p.get("preferencia_id") is None else str(p["preferencia_id"]),
+                 p.get("medo_animais"), bool(p.get("habilidades")), p.get("habilidades") or [],
+                 p.get("observacoes"), p.get("consideracoes"), int(p["id"])))
 
     def gravar_historico(self, cliente_id: int, resumo: dict) -> None:
         with self._con() as con:

@@ -291,6 +291,51 @@ def _nome_turno(n: Any) -> str:
     return t
 
 
+_CLAUSULAS = [
+    (r"\b(somente|so|apenas|exclusivamente)\s+(em\s+|para\s+|de\s+)?(empresa|empresas|empresarial|comercial)", "tipo", "empresa"),
+    (r"\b(somente|so|apenas|exclusivamente)\s+(em\s+|para\s+|de\s+)?(residencia|residencias|residencial|casa|casas)", "tipo", "residencial"),
+    (r"\b(somente|so|apenas)\s+(de\s+|pela\s+|a\s+)?manha", "turnos", {"tarde", "noite"}),
+    (r"\b(somente|so|apenas)\s+(de\s+|pela\s+|a\s+)?tarde", "turnos", {"manha", "noite"}),
+    (r"\bnao\s+(faz\s+|realiza\s+)?(passa|passadoria|passar)", "sem_passar", True),
+]
+
+
+def restricoes(texto: str | None) -> dict:
+    """Le as Consideracoes e as Observacoes da ficha (uso interno, nunca vai ao cliente). Regras conhecidas:
+    somente empresa/residencia, so manha/tarde, "ate as 14h" (sem tarde), nao passa.
+    "desconhecido" = sobrou texto que nao bate com nenhuma regra (a equipe confere ao fechar)."""
+    r: dict = {"tipo": None, "sem_turnos": set(), "sem_passar": False, "desconhecido": False}
+    t = _sem_acento(texto or "").strip()
+    if not t:
+        return r
+    for parte in re.split(r"[,.;\n]+|\s+e\s+(?=atende|so|somente|nao|apenas)", t):
+        parte = parte.strip()
+        if not parte:
+            continue
+        entendeu = False
+        for padrao, campo, valor in _CLAUSULAS:
+            if re.search(padrao, parte):
+                entendeu = True
+                if campo == "turnos":
+                    r["sem_turnos"] |= valor
+                else:
+                    r[campo] = valor
+        m = re.search(r"\bate\s+(as\s+)?(\d{1,2})\s*(h|hs|horas|:\d\d)?\b", parte)
+        if m:
+            entendeu = True
+            hora = int(m.group(2))
+            if hora <= 14:
+                r["sem_turnos"] |= {"tarde", "noite"}
+            elif hora < 18:
+                r["sem_turnos"] |= {"noite"}
+                r["desconhecido"] = True  # tarde em parte: a equipe confere
+            elif hora < 22:
+                r["sem_turnos"] |= {"noite"}
+        if not entendeu:
+            r["desconhecido"] = True
+    return r
+
+
 def _parecido(a: str, b: str) -> bool:
     """Mesmo nome com 1 letra de diferenca (Evelyn/Evelin/Evellyn), so para nomes de 4+ letras."""
     if a == b:
@@ -359,7 +404,14 @@ def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: li
             return "perfil"
         if perfil.get("precisa_passar") and not any("passad" in _sem_acento(h) for h in p.get("habilidades") or []):
             return "perfil"
-        pref = preferencia(p.get("preferencia"))
+        rest = restricoes(p.get("consideracoes"))
+        if set(pedidos) & rest["sem_turnos"]:
+            return "nao_atende"
+        if perfil.get("precisa_passar") and rest["sem_passar"]:
+            return "perfil"
+        if rest["tipo"] and tipo and rest["tipo"] != tipo:
+            return "perfil"
+        pref = preferencia(p.get("preferencia")) or rest["tipo"]
         if not pref:
             return "a_conferir"  # sem preferencia no cadastro: equipe decide
         if pref != "ambos" and tipo and pref != tipo:
@@ -375,19 +427,26 @@ def calcular_vagas(dia: date, turnos: list[str], perfil: dict, profissionais: li
     def _ordem(i: int) -> str:
         return hashlib.md5(f"{dia.isoformat()}-{profissionais[i].get('id')}".encode()).hexdigest()
 
-    sugest = []
+    sugest, ids_sugest = [], []
     for tipo_sit in ("livre", "a_conferir"):
         for i in sorted((i for i, x in enumerate(sit) if x == tipo_sit), key=_ordem):
             nome = (str(profissionais[i].get("nome") or "").split() or [""])[0].capitalize()
             if nome and nome not in [n for n, _ in sugest]:
                 sugest.append((nome, tipo_sit))
+                ids_sugest.append(profissionais[i].get("id"))
     saida["sugestoes"] = sugest[:3]
+    saida["ids_sugestoes"] = ids_sugest[:3]
+    saida["com_observacao"] = [n for (n, _), i in zip(sugest[:3], ids_sugest[:3])
+                               if restricoes(next((p.get("consideracoes") for p in profissionais if p.get("id") == i), None))["desconhecido"]]
     if alvo:
         achadas = _achar_profissional(alvo, profissionais)
         if not achadas:
             saida["alvo"] = "nao_encontrada"
         else:
             sits = {sit[i] for i in achadas}
+            saida["ids_alvo"] = [profissionais[i].get("id") for i in achadas]
+            if any(restricoes(profissionais[i].get("consideracoes"))["desconhecido"] for i in achadas):
+                saida["alvo_com_observacao"] = True
             if len(sits) == 1:  # uma so, ou todas com esse nome na mesma situacao
                 saida["alvo"] = sits.pop()
             else:
@@ -450,7 +509,27 @@ def ler_dia_no_leitor(dia: date, limite: float | None = None) -> str:
     return estado
 
 
-def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = False, profissional: str = "") -> dict:
+_FICHAS_DIAS = 7
+
+
+def ler_fichas_no_leitor(ids: list, limite: float = 8.0) -> bool:
+    """Pede ao leitor a ficha de ate 3 profissionais (Consideracoes, preferencia...). Se demorar, ele termina sozinho."""
+    base = os.environ.get("LEITOR_URL", "").rstrip("/")
+    token = os.environ.get("LEITOR_TOKEN", "")
+    ids = [str(int(i)) for i in ids if i is not None][:3]
+    if not base or not token or not ids or os.environ.get("AGENTE_FICHAS", "1") == "0":
+        return False
+    req = urllib.request.Request(f"{base}/fichas?ids={','.join(ids)}", headers={"authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=limite) as r:
+            return bool(json.loads(r.read() or b"{}").get("lidas"))
+    except Exception as e:  # noqa: BLE001
+        log.info("leitor: fichas falharam (%s)", type(e).__name__)
+        return False
+
+
+def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = False, profissional: str = "",
+          _fichas_lidas: bool = False) -> dict:
     """Resultado para o modelo: ha_vaga | sem_vaga | equipe_confirma, com o motivo."""
     try:
         dia = date.fromisoformat((data_iso or "")[:10])
@@ -477,10 +556,15 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = Fals
                 if estado != "ok":
                     return {"resultado": "equipe_confirma", "motivo": estado}
                 return vagas(data_iso, turnos, perfil, _ja_pediu=True, profissional=profissional)
+            tem_ficha = bool(con.execute("SELECT 1 FROM information_schema.columns WHERE table_name = "
+                                         "'conexao_profissionais' AND column_name = 'ficha_em'").fetchone())
             profs = [{"id": r[0], "ativo": r[1], "preferencia": r[2], "fumante": r[3], "medo_animais": r[4],
-                      "habilidades": r[5] or [], "disponibilidade": r[6] or {}, "ausencias": r[7] or [], "nome": r[8]}
+                      "habilidades": r[5] or [], "disponibilidade": r[6] or {}, "ausencias": r[7] or [], "nome": r[8],
+                      "consideracoes": " . ".join(x for x in (r[9], r[11]) if x) or None, "ficha_em": r[10]}
                      for r in con.execute("SELECT id, ativo, preferencia, fumante, medo_animais, habilidades, "
-                                          "disponibilidade, ausencias, nome FROM conexao_profissionais").fetchall()]
+                                          "disponibilidade, ausencias, nome, consideracoes, "
+                                          + ("ficha_em, " if tem_ficha else "NULL, ") + "observacoes "
+                                          "FROM conexao_profissionais").fetchall()]
             agenda = [{"turnos": r[0] or [], "profissionais": r[1] or []}
                       for r in con.execute("SELECT turnos, profissionais FROM conexao_agenda WHERE data = %s",
                                            (dia,)).fetchall()]
@@ -496,12 +580,23 @@ def vagas(data_iso: str, turnos: list[str], perfil: dict, _ja_pediu: bool = Fals
     r = calcular_vagas(dia, turnos, perfil, profs, agenda, mapa, alvo=profissional)
     if r.get("motivo"):
         return {"resultado": "equipe_confirma", "motivo": r["motivo"]}
+    if not _fichas_lidas:
+        # antes de sugerir/confirmar: ficha (Consideracoes) das candidatas que nao foi lida nos ultimos 7 dias
+        limite_ficha = datetime.now(timezone.utc) - timedelta(days=_FICHAS_DIAS)
+        por_id = {p["id"]: p for p in profs}
+        ids = [i for i in (r.get("ids_alvo") or [])[:2] + (r.get("ids_sugestoes") or []) if i in por_id]
+        velhas = [i for i in dict.fromkeys(ids) if not por_id[i].get("ficha_em") or por_id[i]["ficha_em"] < limite_ficha]
+        if velhas and ler_fichas_no_leitor(velhas[:3]):
+            return vagas(data_iso, turnos, perfil, _ja_pediu=True, profissional=profissional, _fichas_lidas=True)
     extra = {}
     if profissional:
         alvo = r.get("alvo")
         extra["profissional"] = {"livre": "livre", "a_conferir": "livre_conferir", "nao_encontrada": "nao_encontrada",
                                  "mais_de_uma": "mais_de_uma"}.get(alvo, "indisponivel")
     extra["sugestoes"] = [n for n, _ in r.get("sugestoes") or []]
+    extra["com_observacao"] = r.get("com_observacao") or []
+    if r.get("alvo_com_observacao"):
+        extra["alvo_com_observacao"] = True
     if r["livres"] >= max(1, int(perfil.get("profissionais") or 1)):
         return {"resultado": "ha_vaga", "motivo": "", **extra}
     if r["a_conferir"]:
@@ -520,7 +615,14 @@ def descrever_vagas(data_iso: str, turnos: list[str], r: dict, profissional: str
                   + ", ".join(nomes) + ". Quando o cliente aceitar outra profissional ou não tiver preferência, "
                   "sugira UMA delas pelo primeiro nome (ex.: \"A " + nomes[0] + " tem agenda livre na quinta à tarde. "
                   "Pode ser com ela?\"). Nunca diga nada além do primeiro nome.")
+    obs = [n for n in r.get("com_observacao") or [] if n in nomes]
     nome = (profissional or "").strip().split()[0].capitalize() if (profissional or "").strip() else ""
+    if nome and r.get("alvo_com_observacao") and nome not in obs:
+        obs.append(nome)
+    if obs:
+        texto += (" A ficha de " + ", ".join(obs) + " tem uma observação que a equipe confere ao fechar: pode sugerir/"
+                  "confirmar normalmente, NUNCA fale dessa observação ao cliente, e anote no resumo_para_equipe "
+                  "\"conferir observação da ficha de " + ", ".join(obs) + "\".")
     if nome and r.get("profissional") == "livre":
         texto += (f" A profissional que o cliente citou ({nome}) ESTÁ livre nesse dia e turno: pode dizer que ela "
                   "tem disponibilidade e que a gente confirma ao fechar.")

@@ -327,3 +327,36 @@ def test_historico_no_cadastro():
     dados["clientes"][0]["historico_em"] = datetime.now(timezone.utc) - timedelta(days=9)
     assert cx.precisa_historico(dados) is True
     assert cx.precisa_historico({"clientes": []}) is True
+
+
+def test_consideracoes_da_ficha():
+    r = cx.restricoes("Somente empresa, atende até as 14 h")
+    assert r["tipo"] == "empresa" and r["sem_turnos"] == {"tarde", "noite"} and not r["desconhecido"]
+    assert cx.restricoes("Só residência. Não passa roupa")["sem_passar"] is True
+    assert cx.restricoes("Gosta de ouvir música")["desconhecido"] is True
+    assert cx.restricoes("")["desconhecido"] is False
+    profs = [prof(7, nome="Ana Mendes", consideracoes="Somente empresa, atende até as 14 h"),
+             prof(8, nome="Rita Lima", consideracoes="Prefere clientes perto do metrô")]
+    # tarde: Ana nao atende; casa: Ana fora do perfil
+    assert cx.calcular_vagas(QUINTA, ["tarde"], {"tipo": "empresa"}, profs, [], TURNOS, alvo="Ana")["alvo"] == "nao_atende"
+    assert cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "residencial"}, profs, [], TURNOS, alvo="Ana")["alvo"] == "perfil"
+    r = cx.calcular_vagas(QUINTA, ["manha"], {"tipo": "empresa"}, profs, [], TURNOS)
+    assert r["livres"] == 2 and "Rita" in r["com_observacao"] and "Ana" not in r["com_observacao"]
+    t = cx.descrever_vagas("2026-12-17", ["manha"], {"resultado": "ha_vaga", "sugestoes": ["Ana", "Rita"],
+                                                    "com_observacao": ["Rita"]})
+    assert "NUNCA fale dessa observação" in t and "metrô" not in t
+
+
+def test_observacoes_entram_na_vaga(banco):
+    from datetime import date as _d
+    hoje = datetime.now(cx.BRT).date()
+    dia = hoje + timedelta(days=(3 - hoje.weekday()) % 7 or 7)  # proxima quinta
+    base = {"status": "Ativo", "ativo": True, "cidade": None, "bairro": None, "preferencia_id": None,
+            "fumante": False, "medo_animais": None, "habilidades": [], "contratacao": None,
+            "consideracoes": None, "ausencias": []}
+    banco.gravar_profissionais([{**base, "id": 7, "nome": "Ana", "preferencia": "Ambos",
+                                 "disponibilidade": {"qui": [1, 2]}, "observacoes": "Só manhã"}])
+    banco.gravar_turnos({"1": "Manhã", "2": "Tarde"}) if hasattr(banco, "gravar_turnos") else None
+    banco.gravar_dia([], {"1": "Manhã", "2": "Tarde"}, dia)
+    assert cx.vagas(dia.isoformat(), ["tarde"], {}, profissional="Ana").get("profissional") == "indisponivel"
+    assert cx.vagas(dia.isoformat(), ["manha"], {}, profissional="Ana").get("profissional") == "livre"
