@@ -109,8 +109,12 @@ ESQUEMA_DECISAO: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "required": ["mensagens", "destino", "resumo_para_equipe", "pedido", "consulta_mapa", "consulta_cobranca",
-                 "consulta_agenda", "analise_foto", "cliente_fechou"],
+                 "consulta_agenda", "analise_foto", "cliente_fechou", "conversa_encerrada"],
     "properties": {
+        "conversa_encerrada": {"type": "boolean", "description": (
+            "Pelo SENTIDO da conversa, não por palavras: true se, com esta resposta, você não está esperando nada do cliente "
+            "(ele fechou, decidiu, se despediu, ou o próximo passo é da equipe: agendar, confirmar, montar valor, responder algo). "
+            "false se você fez uma pergunta ou ainda precisa de alguma resposta do cliente.")},
         "cliente_fechou": {"type": "boolean", "description": "true se nesta conversa o cliente confirmou que quer contratar/agendar (topou valor e data); false se só pediu orçamento ou ainda está decidindo"},
         "mensagens": {
             "type": "array",
@@ -1543,7 +1547,9 @@ class AgenteAspa:
         saida: dict[str, Any] = {"context": ctx, "messages": mensagens_saida}
         destino = decisao.get("destino", "continuar")
         tudo = " ".join(textos)
-        encerrou = "?" not in tudo and (PROMESSA_DE_RETORNO.search(tudo) or decisao.get("cliente_fechou")
+        # pelo contexto (De 14/12): a propria IA diz se a conversa acabou; as frases abaixo sao rede de seguranca
+        encerrou = "?" not in tudo and (decisao.get("conversa_encerrada") or PROMESSA_DE_RETORNO.search(tudo)
+                                        or decisao.get("cliente_fechou")
                                          or (DESPEDIDA.search(tudo) and (ctx["pedido"].get("servico") or "")))
         if destino == "continuar" and encerrou:
             # O agente nao consegue mandar mensagem sozinho depois: quem promete retorno e PARA de conversar
@@ -1552,6 +1558,7 @@ class AgenteAspa:
             destino = "orcamento" if (ctx["pedido"].get("servico") or "") else "humano"
             decisao["resumo_para_equipe"] = decisao.get("resumo_para_equipe") or (
                 "Cliente fechou: finalizar o agendamento no Conexão." if decisao.get("cliente_fechou") else
+                "Conversa encerrada pelo agente: ler e dar o próximo passo." if decisao.get("conversa_encerrada") else
                 "O agente prometeu verificar e retornar ao cliente. Ler a conversa e responder.")
         if (destino == "continuar" and (ctx["pedido"].get("servico") or "")
                 and not contrato_fluxo.PERGUNTA_CONTRATO.search(" ".join(textos))

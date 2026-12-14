@@ -490,3 +490,12 @@ def test_fechamento_com_encaminhar_e_despedida_transfere():
     d = decisao(["Qual dia fica melhor?"], servico="limpeza residencial")
     out = AgenteAspa(cliente=ClienteFalso([d]), documento="doc").processar(corpo("quero limpeza"))
     assert "variable" not in out
+
+
+def test_encerrada_pelo_contexto_transfere_sem_frase_especial():
+    d = {**decisao(["Prontinho, fica para terça."], servico="limpeza residencial"), "conversa_encerrada": True}
+    out = AgenteAspa(cliente=ClienteFalso([d]), documento="doc").processar(corpo("ok"))
+    assert out.get("variable") == "orcamento"
+    d = {**decisao(["Qual o tamanho?"], servico="limpeza residencial"), "conversa_encerrada": True}
+    out = AgenteAspa(cliente=ClienteFalso([d]), documento="doc").processar(corpo("ok"))
+    assert "variable" not in out  # ainda perguntou algo: segue
