@@ -241,6 +241,31 @@ def relevantes(pedido: dict[str, Any], eventos: list[dict] | None = None, hoje: 
     return out
 
 
+PERGUNTA_RADAR = re.compile(r"greve|paralisa|chuva|temporal|alagamento|enchente|(falta|sem)\s+(de\s+)?(água|agua|luz|energia)", re.I)
+
+
+def texto_consulta(cidade: str, hoje: date | None = None, eventos: list[dict] | None = None,
+                   em: float | None = None) -> str:
+    """Quando o CLIENTE pergunta de greve, chuva, água ou luz: o que o radar sabe para os próximos 5 dias."""
+    hoje = hoje or datetime.now(BRT).date()
+    st = None if eventos is not None else estado()
+    eventos = eventos if eventos is not None else st["eventos"]
+    em = em if em is not None else (st or {}).get("em") or 0
+    c = _cidade(cidade or "") or "belo horizonte"
+    achados = [e for e in eventos if c in e["cidades"] and e["ate"] >= hoje.isoformat()
+               and e["de"] <= (hoje + timedelta(days=5)).isoformat()]
+    quando = datetime.fromtimestamp(em, BRT).strftime("%d/%m %H:%M") if em else "agora"
+    if achados:
+        itens = "; ".join(f"{ROTULO[e['tipo']]} {e['de'][8:10]}/{e['de'][5:7]}" + (f" a {e['ate'][8:10]}/{e['ate'][5:7]}" if e["ate"] != e["de"] else "")
+                          + f" ({e['titulo'][:90]})" for e in achados[:4])
+        return ("RADAR (o cliente perguntou; notícias e avisos públicos lidos em " + quando + "): " + itens
+                + ". Diga o que você viu, sem alarde, e deixe o cliente decidir se mantém a data ou prefere outro dia.")
+    return ("RADAR (o cliente perguntou; notícias e avisos públicos lidos em " + quando + "): NENHUM aviso de greve, "
+            "chuva forte, falta de água ou de luz para " + c.title() + " nos próximos dias. Responda que você "
+            "conferiu as notícias e não encontrou aviso, que se algo mudar a equipe avisa, e pergunte se mantém a data. "
+            "Nunca diga só \"não tenho essa informação\".")
+
+
 def texto_para_o_modelo(evs: list[dict]) -> str:
     if not evs:
         return ""

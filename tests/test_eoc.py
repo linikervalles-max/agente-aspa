@@ -120,3 +120,21 @@ def test_leitor_marca_em_2o_plano(monkeypatch):
     assert eoc.RECENTES[0]["estado"] == "marcado"
     assert chamadas[0][1] == "79573"
     assert eoc.pedir("79573", amanha, "x", marcar=falso)["estado"].startswith("ja pedido")
+
+
+def test_feriados_dias_fechados():
+    import feriados
+    t = feriados.texto_para_o_modelo("Belo Horizonte", hoje=date(2026, 12, 15), buscar=lambda ano: [])
+    fechados, _, resto = t.partition("\n")
+    assert "SEM NENHUM ATENDIMENTO" in fechados and "25/12" in fechados and "24/12" in fechados and "01/01" in fechados
+    assert "25/12" not in resto  # Natal nao aparece como atendimento especial
+
+
+def test_radar_cliente_pergunta_greve():
+    import radar
+    assert radar.PERGUNTA_RADAR.search("Amanhã não teremos greve de ônibus?")
+    nada = radar.texto_consulta("Belo Horizonte", hoje=date(2026, 12, 15), eventos=[], em=time.time())
+    assert "NENHUM aviso" in nada and "não tenho essa informação" in nada  # instrui a nao dizer so isso
+    ev = [{"tipo": "greve", "cidades": ["belo horizonte"], "de": "2026-12-16", "ate": "2026-12-16", "titulo": "Rodoviários anunciam greve"}]
+    sim = radar.texto_consulta("Belo Horizonte", hoje=date(2026, 12, 15), eventos=ev, em=time.time())
+    assert "greve de transporte 16/12" in sim

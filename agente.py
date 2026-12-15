@@ -1289,6 +1289,12 @@ class AgenteAspa:
         if evs:
             prof = (ctx.get("pedido") or {}).get("profissional") or ""
             partes.append(radar.texto_para_o_modelo(evs) + radar.texto_profissional(evs, prof))
+        elif radar.ligado() and radar.PERGUNTA_RADAR.search(ctx.get("_ultimo_cliente") or ""):
+            try:  # o cliente perguntou de greve/chuva/agua/luz: responde com o que o radar leu
+                cid = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or ""
+                partes.append(radar.texto_consulta(cid))
+            except Exception:
+                log.exception("radar: falha na consulta")
         if self.feriados:
             try:
                 cidade = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or ""

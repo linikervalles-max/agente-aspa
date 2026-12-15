@@ -116,9 +116,19 @@ def texto_para_o_modelo(cidade: str, hoje: date | None = None, buscar=None) -> s
     if not ligado():
         return ""
     hoje = hoje or date.today()
+    from expediente import FECHADO
     lista = do_periodo(cidade, hoje, 60, buscar)
     nome_cidade = "Contagem" if "contagem" in (cidade or "").lower() else "Belo Horizonte"
-    if not lista:
-        return f"Feriados em {nome_cidade} nos próximos 60 dias: nenhum."
-    return (f"Feriados em {nome_cidade} nos próximos 60 dias (contam como atendimento especial, igual a fim de semana; "
-            "não consulte vaga neles): " + "; ".join(f"{DIAS[d.weekday()]} {d:%d/%m}: {n}" for d, n in lista.items()))
+    fechados = [hoje + timedelta(days=i) for i in range(61) if ((hoje + timedelta(days=i)).month, (hoje + timedelta(days=i)).day) in FECHADO]
+    lista = {d: n for d, n in lista.items() if d not in fechados}
+    partes = []
+    if fechados:
+        # De: 24, 25 e 31/12 e 01/01 NAO tem atendimento (nem especial). Vale mais que a regra de feriado.
+        partes.append("DIAS FECHADOS, SEM NENHUM ATENDIMENTO (nem especial, nem com adicional): "
+                      + ", ".join(f"{DIAS[d.weekday()]} {d:%d/%m}" for d in fechados)
+                      + ". Se o cliente pedir um deles, diga com gentileza que nesse dia não temos atendimento e "
+                      "ofereça o dia útil mais próximo.")
+    if lista:
+        partes.append(f"Feriados em {nome_cidade} nos próximos 60 dias (contam como atendimento especial, igual a fim de semana; "
+                      "não consulte vaga neles): " + "; ".join(f"{DIAS[d.weekday()]} {d:%d/%m}: {n}" for d, n in lista.items()))
+    return "\n".join(partes) or f"Feriados em {nome_cidade} nos próximos 60 dias: nenhum."
