@@ -189,7 +189,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
         "consulta_agenda": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["data", "turnos", "precisa_passar", "profissional", "duracao_h"],
+            "required": ["data", "turnos", "precisa_passar", "profissional", "duracao_h", "proximo_livre"],
             "description": "Pré-checagem de vaga ANTES de responder, quando o cliente quer saber se tem disponibilidade "
                            "num dia (ou já disse o dia que quer). data vazia = não precisa. Só quando o estado diz "
                            "\"Consulta de vagas LIGADA\".",
@@ -199,6 +199,7 @@ ESQUEMA_DECISAO: dict[str, Any] = {
                            "description": "Diária de 8h ou 6h = manha e tarde. 4h = o turno que o cliente quer. Cliente não disse o turno = lista vazia (consultamos manhã e tarde)."},
                 "precisa_passar": {"type": "boolean", "description": "true se a diária consultada é de PASSADORIA (serviço separado; limpeza e passadoria nunca na mesma diária)"},
                 "duracao_h": {"type": "integer", "description": "Horas da diária que o cliente quer (4, 6 ou 8); 0 se ainda não sabe."},
+                "proximo_livre": {"type": "boolean", "description": "true quando o cliente quer uma profissional e é flexível na data (\"qualquer dia\", \"o que ela tiver\", ou ela já estava cheia no dia pedido): o sistema procura o PRIMEIRO dia livre dela a partir de data (dias úteis seguintes). false = só o dia em data."},
                 "profissional": {"type": "string", "description": "Nome da profissional que o cliente pediu ou citou, como ele escreveu (com sobrenome, se disse; ex.: 'Francisca' ou 'Francisca Souza'); vazio se não citou. Se o cliente voltar a falar dela depois, repita o nome."},
             },
         },
@@ -355,6 +356,7 @@ Nosso sistema de agenda e cadastro (quando o estado traz "Cadastro deste telefon
 - Cliente já cadastrado: use o nome e os locais para NÃO pedir de novo o que já temos. Antes de usar um endereço, confirme de forma parcial e ANONIMIZADA, exatamente como vem no estado, ex.: "É no mesmo endereço, na Rua Per***, no Sion?". Nunca complete a rua mascarada, nunca leia número, complemento, telefone, e-mail, CPF/CNPJ ou nascimento do cadastro, e não diga que puxou do sistema. Se o cliente disser que mudou, peça o novo normalmente. Se houver mais de um cadastro ou local, pergunte qual.
 - Atendimentos marcados: pode confirmar data, turno e horário quando o cliente perguntar ("Está marcado para quinta, 11/12, de manhã"). Nunca diga nome, telefone ou qualquer dado da profissional. PAGAMENTO PENDENTE: confirme o horário e, se o cliente falar de pagamento, siga as regras de pagamento (destino "financeiro" para cobrança já emitida). Remarcar ou cancelar continua com destino "alteracao_data" ou "cancelamento".
 - Profissional pelo nome: se o cliente pedir ou citar uma profissional ("a Francisca pode?"), coloque o primeiro nome em consulta_agenda.profissional. Ao falar dela, escreva o nome por extenso como o cliente escreveu (nunca abrevie nem use apelido). Cada profissional que o cliente citar (a segunda, a terceira...) e cada novo dia ou turno pede uma NOVA consulta_agenda, mesmo que já tenha consultado outra antes: quem verifica é você, não a equipe. "A equipe confirma" só vale ao fechar o pedido ou se o cliente insistir numa profissional indisponível. Responda só se ela está disponível ou não naquele dia e turno. Nunca diga o motivo, restrições, observações, endereço, telefone ou qualquer dado dela. Outra profissional você só sugere pelo primeiro nome, e só as que a consulta de vaga listou como livres (quando o cliente aceita outra ou não tem preferência). Se o cliente não disse o turno, consulte manhã e tarde e diga em qual ela está livre.
+- Cliente FLEXÍVEL com profissional citada ("pode ser qualquer dia", "o dia que ela tiver") ou ela já estava cheia no dia pedido: NUNCA sugira dia por dia ("quer que eu veja o dia 28?"). Use consulta_agenda com proximo_livre true, data = o primeiro dia que serve ao cliente, e ofereça direto o primeiro dia livre que vier no resultado.
 - Vaga: quando o cliente quer um dia ou pergunta se tem disponibilidade (ou se uma profissional pode) num dia, use consulta_agenda NA MESMA HORA, mesmo sem saber o turno (turnos vazio) e mesmo sem os outros dados do pedido. Nunca responda "se ela pode, a gente confirma" nem pergunte o turno antes de consultar. Não consulte para o mesmo dia nem para sábado, domingo ou feriado (esses vão para a equipe avaliar, conforme o documento). Se numa mensagem anterior a agenda estava "sendo lida", consulte de novo agora com a mesma data. O resultado vem em "Vaga para...": "HÁ" = diga que tem disponibilidade nesse dia e que a gente confirma a profissional ao fechar (nunca diga que já está reservado); "NÃO há" = ofereça outro dia ou turno; "não dá para afirmar" = não diga que tem nem que não tem, siga coletando e avise no resumo_para_equipe. Antecedência mínima e regras de mesmo dia do documento continuam valendo.
 
 Quando transferir (destino diferente de "continuar"):
@@ -1428,6 +1430,8 @@ class AgenteAspa:
         # cliente nao disse o turno: consulta manha e tarde separadas (a 2a usa o dia ja lido)
         grupos = [turnos] if turnos else [["manha"], ["tarde"]]
         prof = (pedido_ag.get("profissional") or "").strip()
+        if prof and pedido_ag.get("proximo_livre"):
+            return self._primeiro_dia_livre(ctx, pedido_ag, grupos, perfil, prof, turnos)
         textos, diag = [], []
         for tg in grupos:
             try:
@@ -1446,6 +1450,77 @@ class AgenteAspa:
         if not turnos:
             textos.insert(0, "O cliente não disse o turno; consultei manhã e tarde:")
         return " ".join(textos)
+
+    def _primeiro_dia_livre(self, ctx: dict[str, Any], pedido_ag: dict[str, Any], grupos: list, perfil: dict,
+                            prof: str, turnos: list) -> str:
+        """De 15/12: cliente flexível + profissional citada -> procura o 1o dia útil livre dela (até
+        AGENTE_BUSCA_DIAS dias úteis, no máximo AGENTE_BUSCA_LIMITE_S segundos), em vez de sugerir dia por dia."""
+        try:
+            dia = date.fromisoformat((pedido_ag.get("data") or "")[:10])
+        except ValueError:
+            dia = datetime.now(BRT).date() + timedelta(days=1)
+        dia = max(dia, datetime.now(BRT).date() + timedelta(days=1))
+        cidade = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or "Belo Horizonte"
+        max_dias = int(os.environ.get("AGENTE_BUSCA_DIAS", "10"))
+        limite = time.monotonic() + float(os.environ.get("AGENTE_BUSCA_LIMITE_S", "18"))
+        cheios, achou, parou, diag = [], None, "", []
+        vistos = 0
+        while vistos < max_dias and (dia - datetime.now(BRT).date()).days <= 29:
+            if not expediente.dia_util(dia, cidade):
+                dia += timedelta(days=1)
+                continue
+            if time.monotonic() > limite:
+                parou = "tempo"
+                break
+            vistos += 1
+            livres = []
+            for tg in grupos:
+                try:
+                    r = self.conexao.vagas(dia.isoformat(), tg, perfil, profissional=prof)
+                except Exception:
+                    log.exception("conexao: falha na busca do primeiro dia livre")
+                    r = {"resultado": "equipe_confirma", "motivo": "falha na consulta"}
+                diag.append({"dia": dia.isoformat(), "turnos": tg, "profissional": r.get("profissional"), "motivo": r.get("motivo")})
+                if r.get("lendo"):
+                    parou = "lendo"
+                    break
+                if r.get("profissional") in ("nao_encontrada", "mais_de_uma", "perguntar_tipo"):
+                    ctx["_diag_conexao"] = {**(ctx.get("_diag_conexao") or {}), "busca_primeiro_livre": diag}
+                    return self.conexao.descrever_vagas(dia.isoformat(), tg, r, prof)
+                if r.get("profissional") in ("livre", "livre_conferir"):
+                    livres.append("/".join(tg))
+                elif r.get("resultado") == "equipe_confirma" and not r.get("profissional"):
+                    parou = r.get("motivo") or "sem resposta"
+            if parou:
+                break
+            if livres:
+                achou = (dia, livres)
+                break
+            cheios.append(dia)
+            dia += timedelta(days=1)
+        ctx["_diag_conexao"] = {**(ctx.get("_diag_conexao") or {}), "busca_primeiro_livre": diag}
+        nome = prof.split()[0].capitalize()
+        semana = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+        txt_cheios = (" Dias úteis cheios para ela antes disso: " + ", ".join(d.strftime("%d/%m") for d in cheios) + ".") if cheios else ""
+        if achou:
+            d, livres = achou
+            turno_txt = " e ".join({"manha": "manhã", "tarde": "tarde", "noite": "noite"}.get(t, t) for t in livres)
+            return (f"BUSCA DO PRIMEIRO DIA LIVRE de {nome}: o primeiro dia útil com agenda livre dela é "
+                    f"{semana[d.weekday()]} {d:%d/%m}, {turno_txt}.{txt_cheios} Ofereça ESSE dia direto (ex.: \"A {nome} "
+                    f"tem agenda livre na {semana[d.weekday()]}, {d:%d/%m}, à {turno_txt}. Pode ser?\"). Nunca proponha dia por dia; "
+                    "a equipe confirma a profissional ao fechar.")
+        if parou == "lendo" or parou == "tempo":
+            ultimo = (cheios[-1].strftime("%d/%m") if cheios else "")
+            return (f"BUSCA DO PRIMEIRO DIA LIVRE de {nome}: ainda conferindo a agenda." + txt_cheios
+                    + (f" Diga que até {ultimo} ela está cheia e" if ultimo else " Diga que")
+                    + " você está conferindo os próximos dias; peça um instante e pergunte se, enquanto isso, pode ser com outra profissional. "
+                    "Na próxima mensagem do cliente, consulte de novo com proximo_livre true a partir do dia seguinte ao último cheio.")
+        if parou:
+            return (f"BUSCA DO PRIMEIRO DIA LIVRE de {nome}: não dá para afirmar agora ({parou})." + txt_cheios
+                    + " Não diga que tem nem que não tem; siga coletando e avise no resumo_para_equipe.")
+        return (f"BUSCA DO PRIMEIRO DIA LIVRE de {nome}: cheia em todos os {len(cheios)} dias úteis conferidos "
+                f"(até {cheios[-1]:%d/%m})." if cheios else f"BUSCA DO PRIMEIRO DIA LIVRE de {nome}: nenhum dia útil conferido.") + (
+                " Diga isso de forma simples e ofereça outra profissional livre ou que a equipe veja uma data mais à frente.")
 
     def processar(self, corpo: dict[str, Any]) -> dict[str, Any]:
         saida = self._processar(corpo)
