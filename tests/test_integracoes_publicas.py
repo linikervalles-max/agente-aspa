@@ -48,7 +48,7 @@ def test_feriados_municipais_e_pascoa():
     assert ct[date(2027, 3, 19)].startswith("Jubileu")
     assert bh[date(2027, 3, 26)] == "Sexta-feira Santa" and bh[date(2027, 5, 27)].startswith("Corpus")
     t = feriados.texto_para_o_modelo("Contagem", date(2026, 12, 11), buscar=lambda a: [])
-    assert "25/12: Natal" in t and "atendimento especial" in t
+    assert "SEM NENHUM ATENDIMENTO" in t and "25/12" in t and "25/12: Natal" not in t  # De: 24, 25, 31/12 e 01/01 fechados
 
 
 def test_vista_assinatura_e_so_pedido_tecnico(monkeypatch):
