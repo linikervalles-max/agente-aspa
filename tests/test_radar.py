@@ -1,13 +1,15 @@
-from datetime import date
+from datetime import date, datetime, timezone
+from email.utils import format_datetime
 from types import SimpleNamespace
 
 import radar
 
+_AGORA = format_datetime(datetime.now(timezone.utc)).encode()  # noticia recente (o radar so le as ultimas 48h)
 RSS = b"""<?xml version="1.0"?><rss><channel>
 <item><title>Bairros de BH ficam sem agua nesta segunda; Carmo e Sion na lista</title>
-<description>Copasa faz manutencao</description><pubDate>Sat, 12 Dec 2026 10:00:00 GMT</pubDate><link>https://x/1</link></item>
-<item><title>Receita de bolo</title><description>nada</description><pubDate>Sat, 12 Dec 2026 10:00:00 GMT</pubDate></item>
-</channel></rss>"""
+<description>Copasa faz manutencao</description><pubDate>DATA</pubDate><link>https://x/1</link></item>
+<item><title>Receita de bolo</title><description>nada</description><pubDate>DATA</pubDate></item>
+</channel></rss>""".replace(b"DATA", _AGORA)
 
 
 class Http:
