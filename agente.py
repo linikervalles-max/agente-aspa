@@ -745,6 +745,56 @@ def quadro_resumo(ctx: dict[str, Any], destino: str, phone: str) -> str:
     return "\n".join(linhas)
 
 
+_CHAVES_TEXTO = ("text", "texto", "content", "message", "body", "msg", "caption")
+_CHAVES_AUTOR = ("from", "author", "sender", "de", "role", "type", "direction", "origin", "user", "name")
+_AUTOR_CLIENTE = re.compile(r"client|contact|custom|user|inbound|received|contato|cliente|^in$", re.I)
+
+
+def texto_da_thread(thread: Any, limite: int = 6000) -> str:
+    """message.thread do Aspa (conversa inteira deste atendimento, com a equipe e o fluxo). Aceita JSON
+    (lista de mensagens, ou objeto com lista) ou texto corrido. Devolve as ultimas `limite` letras."""
+    if not thread:
+        return ""
+    dado: Any = thread
+    if isinstance(thread, str):
+        t = thread.strip()
+        if t[:1] in "[{":
+            try:
+                dado = json.loads(t)
+            except ValueError:
+                dado = t
+        else:
+            dado = t
+    if isinstance(dado, dict):
+        lista = next((v for v in dado.values() if isinstance(v, list)), None)
+        dado = lista if lista is not None else json.dumps(dado, ensure_ascii=False)
+    if isinstance(dado, list):
+        linhas = []
+        for m in dado:
+            if not isinstance(m, dict):
+                linhas.append(str(m))
+                continue
+            texto = next((m[k] for k in _CHAVES_TEXTO if isinstance(m.get(k), str) and m.get(k).strip()), "")
+            if not texto:
+                continue
+            autor = ""
+            for k in _CHAVES_AUTOR:
+                v = m.get(k)
+                if isinstance(v, dict):
+                    v = v.get("name") or v.get("type") or v.get("role") or ""
+                if isinstance(v, (str, bool)) and str(v).strip():
+                    autor = str(v)
+                    break
+            if m.get("fromMe") is not None:
+                quem = "Equipe/Mari" if m.get("fromMe") else "Cliente"
+            else:
+                quem = "Cliente" if _AUTOR_CLIENTE.search(autor or "") else ("Equipe/Mari" if autor else "?")
+            linhas.append(f"{quem}: {texto.strip()}")
+        dado = "\n".join(linhas)
+    texto = str(dado)
+    return texto[-limite:]
+
+
 def _conteudo_do_cliente(message: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     """Converte a mensagem do Aspa em blocos para o Claude e um texto para o historico."""
     tipo = (message.get("type") or "").lower()
@@ -800,7 +850,7 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
                    "Não cumprimente, não repita nem responda de novo as anteriores. Se a mais nova não "
                    "traz nada novo, responda só com uma frase curta e natural.\n")
     nome = _nome_conhecido(ctx)
-    if not ctx["historico"] and not paralelas:
+    if not ctx["historico"] and not paralelas and not ctx.get("_thread_aspa"):
         if nome:
             estado += (f"PRIMEIRA mensagem desta conversa, mas o cliente JÁ É CONHECIDO: o nome dele é {nome}. "
                        "Cumprimente usando o nome e NÃO pergunte como ele gostaria de ser chamado.\n")
@@ -1538,6 +1588,11 @@ class AgenteAspa:
         novas = [{"de": "cliente", "texto": ctx.get("_ultimo_cliente", cliente.get("text") or "")}]
         novas += [{"de": "agente", "texto": m.get("text", "")} for m in saida.get("messages", [])]
         ctx.pop("_ultimo_cliente", None)
+        thread = ctx.pop("_thread_aspa", "")
+        bruto = (corpo.get("message") or {}).get("thread")
+        if bruto:  # so o formato, sem conteudo
+            log.info("thread do Aspa: %s, %d letras, %d linhas lidas", type(bruto).__name__ if not isinstance(bruto, str)
+                     else ("json" if bruto.strip()[:1] in "[{" else "texto"), len(str(bruto)), thread.count("\n") + 1 if thread else 0)
         registro.gravar(ctx, novas)
         return saida
 
@@ -1621,6 +1676,12 @@ class AgenteAspa:
             ctx["_novas"] = ctx["historico"][-2:]
             return {"context": ctx, "messages": [{"text": MENSAGEM_AUDIO}]}
 
+        # De 18/12: o Aspa manda message.thread = a conversa inteira deste atendimento (equipe, fluxo e cliente)
+        try:
+            ctx["_thread_aspa"] = texto_da_thread(message.get("thread"))
+        except Exception:
+            log.exception("thread do Aspa: falha ao ler")
+            ctx["_thread_aspa"] = ""
         blocos, texto_hist = _conteudo_do_cliente(message)
         if transcrito:
             blocos = [{"type": "text", "text": "[O cliente mandou um ÁUDIO. Transcrição automática, pode ter "
@@ -1675,6 +1736,12 @@ class AgenteAspa:
                     "pagamento, escala, faltas e demais assuntos dela vão para destino \"prestadora\".")
             if extras_cx:
                 tempo = ("" if not tempo else tempo + "\n") + extras_cx
+            if ctx.get("_thread_aspa"):
+                tempo = ("" if not tempo else tempo + "\n") + (
+                    "CONVERSA DESTE ATENDIMENTO NO ASPA (tudo o que já foi dito, inclusive por atendentes e pelo fluxo "
+                    "automático; a última linha pode ser a mensagem atual do cliente). LEIA ANTES DE RESPONDER: continue "
+                    "a partir daqui, não cumprimente de novo e não pergunte o que já foi respondido. Se a atendente já "
+                    "combinou algo, siga o combinado:\n" + ctx["_thread_aspa"])
             dados_cx, texto_cx = self._dados_conexao(ctx, phone, corpo.get("_publico") == "prestadora")
             _guardar_do_cadastro(ctx, dados_cx)
             decisao = self._decidir(_montar_mensagens(ctx, blocos, corpo.get("_em_paralelo"), tempo, conexao=texto_cx))
