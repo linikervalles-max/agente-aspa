@@ -46,3 +46,18 @@ def test_sem_proximo_livre_consulta_so_o_dia(monkeypatch):
     ag._consultar_vaga({"pedido": {}}, None, {"data": inicio.isoformat(), "turnos": [], "profissional": "Regina",
                                                "proximo_livre": False}, {})
     assert {c[0] for c in ag.conexao.chamadas} == {inicio.isoformat()}
+
+
+def test_uma_busca_por_conversa(monkeypatch):
+    monkeypatch.setattr(agente.expediente, "dia_util", lambda d, c="": d.weekday() < 5)
+    hoje = datetime.now(agente.BRT).date()
+    inicio = _proximo_util(hoje + timedelta(days=1))
+    ag = agente.AgenteAspa.__new__(agente.AgenteAspa)
+    ag.conexao = CxFalso("")  # cheia em todos
+    ctx = {"pedido": {}, "area": {}}
+    ped = {"data": inicio.isoformat(), "turnos": [], "profissional": "Regina", "proximo_livre": True}
+    ag._consultar_vaga(ctx, None, ped, {})
+    assert len({c[0] for c in ag.conexao.chamadas}) == 5  # padrao 5 dias uteis
+    ag.conexao.chamadas.clear()
+    ag._consultar_vaga(ctx, None, ped, {})
+    assert {c[0] for c in ag.conexao.chamadas} == {inicio.isoformat()}  # 2a vez: so o dia pedido

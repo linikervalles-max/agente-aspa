@@ -1431,7 +1431,16 @@ class AgenteAspa:
         grupos = [turnos] if turnos else [["manha"], ["tarde"]]
         prof = (pedido_ag.get("profissional") or "").strip()
         if prof and pedido_ag.get("proximo_livre"):
-            return self._primeiro_dia_livre(ctx, pedido_ag, grupos, perfil, prof, turnos)
+            # no maximo 1 busca completa por profissional na conversa (o Conexao ja barrou o leitor por volume);
+            # so volta a buscar se a anterior parou no meio (lendo/tempo)
+            feitas = ctx.setdefault("buscas_livre", {})
+            chave = prof.split()[0].lower()
+            if feitas.get(chave) == "completa":
+                pedido_ag = {**pedido_ag, "proximo_livre": False}
+            else:
+                texto = self._primeiro_dia_livre(ctx, pedido_ag, grupos, perfil, prof, turnos)
+                feitas[chave] = "parcial" if "ainda conferindo" in texto else "completa"
+                return texto
         textos, diag = [], []
         for tg in grupos:
             try:
@@ -1454,14 +1463,14 @@ class AgenteAspa:
     def _primeiro_dia_livre(self, ctx: dict[str, Any], pedido_ag: dict[str, Any], grupos: list, perfil: dict,
                             prof: str, turnos: list) -> str:
         """De 15/12: cliente flexível + profissional citada -> procura o 1o dia útil livre dela (até
-        AGENTE_BUSCA_DIAS dias úteis, no máximo AGENTE_BUSCA_LIMITE_S segundos), em vez de sugerir dia por dia."""
+        AGENTE_BUSCA_DIAS (padrão 5) dias úteis, no máximo AGENTE_BUSCA_LIMITE_S segundos), em vez de sugerir dia por dia."""
         try:
             dia = date.fromisoformat((pedido_ag.get("data") or "")[:10])
         except ValueError:
             dia = datetime.now(BRT).date() + timedelta(days=1)
         dia = max(dia, datetime.now(BRT).date() + timedelta(days=1))
         cidade = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or "Belo Horizonte"
-        max_dias = int(os.environ.get("AGENTE_BUSCA_DIAS", "10"))
+        max_dias = int(os.environ.get("AGENTE_BUSCA_DIAS", "5"))
         limite = time.monotonic() + float(os.environ.get("AGENTE_BUSCA_LIMITE_S", "18"))
         cheios, achou, parou, diag = [], None, "", []
         vistos = 0
