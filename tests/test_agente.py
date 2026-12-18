@@ -569,5 +569,7 @@ def test_depois_de_transferir_fica_em_silencio(monkeypatch):
     assert out["variable"] == "orcamento"
     cli = ClienteFalso([])
     out2 = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Combinado, fico aguardando", context=out["context"]))
-    assert out2["messages"] == [] and out2["variable"] == "orcamento" and not cli.chamadas
-    assert out2["context"]["historico"][-1] == {"de": "cliente", "texto": "Combinado, fico aguardando"}
+    assert len(out2["messages"]) == 1 and out2["variable"] == "orcamento" and not cli.chamadas
+    assert {"de": "cliente", "texto": "Combinado, fico aguardando"} in out2["context"]["historico"]
+    out3 = AgenteAspa(cliente=cli, documento="doc").processar(corpo("obrigada", context=out2["context"]))
+    assert out3["messages"] == [] and out3["variable"] == "orcamento" and not cli.chamadas

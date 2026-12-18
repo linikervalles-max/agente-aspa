@@ -1696,10 +1696,19 @@ class AgenteAspa:
         if ctx.get("transferido") and os.environ.get("AGENTE_SILENCIO_APOS_TRANSFERENCIA", "1") != "0":
             # De 18/12: depois de passar para a equipe a Mari nao responde mais ("Combinado, fico aguardando"
             # vinha de volta e ela falava junto com a atendente). So devolve o mesmo destino para o Aspa.
+            # Mensagem vazia o Aspa trata como "ERRO COM O FLUXO DO AGENTE": 1 frase curta, uma vez so.
             ctx["historico"].append({"de": "cliente", "texto": texto_hist})
-            ctx["_novas"] = ctx["historico"][-1:]
-            log.info("phone=%s destino=%s (ja transferida, sem resposta)", phone[-4:], ctx["transferido"])
-            return {"context": ctx, "messages": [], "variable": ctx["transferido"],
+            msgs = []
+            if not ctx.get("avisou_transferencia"):
+                frase = os.environ.get("AGENTE_FRASE_APOS_TRANSFERENCIA",
+                                       "Já passei para a nossa equipe, que continua com você por aqui.")
+                msgs = [{"text": frase}]
+                ctx["historico"].append({"de": "agente", "texto": frase})
+                ctx["avisou_transferencia"] = True
+            ctx["_novas"] = ctx["historico"][-(1 + len(msgs)):]
+            log.info("phone=%s destino=%s (ja transferida, %s)", phone[-4:], ctx["transferido"],
+                     "frase curta" if msgs else "sem resposta")
+            return {"context": ctx, "messages": msgs, "variable": ctx["transferido"],
                     "summary": ctx.get("quadro_para_equipe", "")}
         if corpo.get("_url_base"):
             _URL_BASE["v"] = corpo["_url_base"]
