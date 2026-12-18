@@ -226,7 +226,7 @@ def test_rajada_simultanea_responde_as_duas_em_paralelo():
                 assert libera_primeira.wait(5)
                 d = decisao(["Pra 4h fica R$ 200."])
             else:
-                d = decisao(["Pode ser Pix, boleto ou cartão."])
+                d = decisao(["Pode ser Pix ou boleto."])
             self.chamadas.append(kw)
             return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(d))])
 
@@ -245,7 +245,7 @@ def test_rajada_simultanea_responde_as_duas_em_paralelo():
     libera_primeira.set(); t.join(5)
     textos = [x["texto"] for x in servidor._ULTIMO_CTX["5531999990000"]["historico"]]
     assert sorted(textos) == sorted(["quanto custa?", "Pra 4h fica R$ 200.",
-                                     "e aceitam cartão de pagamento?", "Pode ser Pix, boleto ou cartão."])
+                                     "e aceitam cartão de pagamento?", "Pode ser Pix ou boleto."])
     assert "_novas" not in servidor._ULTIMO_CTX["5531999990000"]
 
 
