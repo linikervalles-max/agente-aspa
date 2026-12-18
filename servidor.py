@@ -44,6 +44,7 @@ import transcricao
 import vista
 import google_diag
 import radar
+import instagram
 from fastapi.concurrency import run_in_threadpool
 
 from area import achar_cep, verificar_cep
@@ -51,6 +52,11 @@ from agente import MAX_HISTORICO, MENSAGEM_FALHA, ROTULOS_DESTINO, AgenteAspa
 
 logging.basicConfig(level=logging.INFO)
 app = FastAPI(title="Agente Maria Brasileira")
+
+
+@app.on_event("startup")
+def _iniciar_instagram() -> None:
+    instagram.iniciar_coleta_automatica()
 _agente: AgenteAspa | None = None
 TOKEN = os.environ.get("AGENTE_TOKEN", "")
 LIGADO = os.environ.get("AGENTE_LIGADO", "1") == "1"  # botao de desligar
@@ -1196,6 +1202,8 @@ def _itens_status() -> list[tuple[str, str, str, str]]:
     ult = transcricao.ULTIMO
     cor = "desligado" if t.startswith("desligada") else ("ok" if "chave OK" in t else "erro")
     extra = f"<br><small>último áudio: {html.escape(str(ult.get('resultado')))}</small>" if ult else ""
+    ig_cor, ig_sit, ig_faz = instagram.resumo_status()
+    itens.append(("Instagram (API do Meta)", ig_cor, html.escape(ig_sit).replace("&lt;br&gt;", "<br>") + " · <a href='/instagram'>abrir</a>", ig_faz))
     itens.append(("Áudio (transcrição)", cor, html.escape(t) + extra,
                   "Recriar TRANSCRICAO_CHAVE (chave gsk_ da Groq), sem espaços." if cor == "erro" else ""))
 
@@ -1395,7 +1403,7 @@ def status(request: Request, testar: str = "") -> HTMLResponse:
     return _pagina("Status do agente", f"<p><small>Atualizado {_hora_brt()} (horário de Brasília). Recarregue a página para atualizar.</small></p>"
                    f"<table><tr><th>Peça</th><th></th><th>Situação</th><th>O que fazer</th></tr>{linhas}</table>"
                    "<p><small>Detalhes técnicos: <a href='/diagnostico'>/diagnostico</a> · <a href='/saude'>/saude</a> · "
-                   "<a href='/conversas'>conversas</a> · <a href='/volume'>volume</a> · <a href='/fichas'>fichas</a> · <a href='/pos-servico'>pós-serviço</a> · <a href='/contratos'>contratos</a> · <a href='/radar'>radar</a> · "
+                   "<a href='/conversas'>conversas</a> · <a href='/volume'>volume</a> · <a href='/fichas'>fichas</a> · <a href='/pos-servico'>pós-serviço</a> · <a href='/contratos'>contratos</a> · <a href='/radar'>radar</a> · <a href='/instagram'>instagram</a> · "
                    "<a href='/rota'>rota e chegada</a></small></p>")
 
 
@@ -1424,3 +1432,64 @@ def rota(request: Request, origem: str = "", destino: str = "") -> HTMLResponse:
                       f" · {r['distancia_km']} km · chega ~{r['carro_chegada']}</td></tr>")
     return _pagina("Rota e chegada", form + "<table>" + "".join(linhas) + "</table>"
                    "<p><small>Previsões a partir de agora (horário de Brasília). Uso interno: não repasse o endereço da profissional ao cliente.</small></p>")
+
+
+# ---------------------------------------------------------------- Instagram (API oficial do Meta, so leitura)
+def _checar_painel_ou_bearer(request: Request) -> None:
+    """Navegador: usuario e senha (PAINEL_SENHA). Rotinas: Authorization: Bearer <PAINEL_SENHA>."""
+    auth = request.headers.get("authorization", "")
+    if PAINEL_SENHA and auth.lower().startswith("bearer ") and hmac.compare_digest(auth[7:].strip(), PAINEL_SENHA):
+        return
+    _checar_painel(request)
+
+
+@app.get("/instagram/dados")
+def instagram_dados(request: Request, dias: int = 30, conta: str = "", atualizar: str = "") -> dict:
+    """JSON para as rotinas (posts, comentarios com respostas, metricas por dia, publico). ?atualizar=1 coleta antes."""
+    _checar_painel_ou_bearer(request)
+    if not instagram.ligado():
+        raise HTTPException(status_code=503, detail="instagram desligado (falta IG_TOKEN_* ou DATABASE_URL)")
+    if conta and conta not in instagram.CONTAS:
+        raise HTTPException(status_code=400, detail="conta: contagem ou bh")
+    if atualizar:
+        instagram.coletar()
+    return instagram.dados(dias=max(1, min(dias, 400)), conta=conta)
+
+
+@app.post("/instagram/coletar")
+def instagram_coletar(request: Request):
+    from fastapi.responses import RedirectResponse
+    _checar_painel_ou_bearer(request)
+    if instagram.ligado():
+        instagram.coletar()
+    return RedirectResponse("/instagram", status_code=303)
+
+
+@app.get("/instagram", response_class=HTMLResponse)
+def instagram_pagina(request: Request) -> HTMLResponse:
+    _checar_painel(request)
+    cor, sit, faz = instagram.resumo_status()
+    topo = (f"<p>{html.escape(sit).replace('&lt;br&gt;', '<br>')}</p>" + (f"<p><b>O que fazer:</b> {html.escape(faz)}</p>" if faz else "")
+            + "<form method=post action='/instagram/coletar'><button>Coletar agora</button></form>")
+    if not instagram.ligado():
+        return _pagina("Instagram", topo)
+    try:
+        d = instagram.dados(dias=30)
+    except Exception as e:  # noqa: BLE001
+        return _pagina("Instagram", topo + f"<p>Não consegui ler o banco ({html.escape(type(e).__name__)}).</p>")
+    pend = [c for c in d["comentarios"] if not c["pai_id"] and not c["nosso"] and not c["respondido"]]
+    posts = "".join(
+        f"<tr><td>{html.escape(instagram.NOME_CONTA.get(p['conta'], p['conta']))}</td><td>{html.escape(_brt(p['publicado_em']))}</td>"
+        f"<td><a href='{html.escape(p['link'] or '')}' target=_blank rel=noreferrer>{html.escape((p['legenda'] or '(sem legenda)')[:80])}</a></td>"
+        f"<td>{p['curtidas'] or 0}</td><td>{p['comentarios'] or 0}</td><td>{(p['metricas'] or {}).get('reach', '-')}</td>"
+        f"<td>{(p['metricas'] or {}).get('views', '-')}</td></tr>" for p in d["posts"][:30])
+    dias = "".join(
+        f"<tr><td>{html.escape(instagram.NOME_CONTA.get(x['conta'], x['conta']))}</td><td>{x['dia'][8:10]}/{x['dia'][5:7]}</td>"
+        f"<td>{x['metricas'].get('reach', '-')}</td><td>{x['metricas'].get('views', '-')}</td>"
+        f"<td>{x['metricas'].get('total_interactions', '-')}</td><td>{x['metricas'].get('novos_seguidores', '-')}</td></tr>"
+        for x in d["por_dia"][:28])
+    corpo = (topo + f"<h3>Comentários sem resposta nossa (30 dias): {len(pend)}</h3>"
+             + f"<h3>Posts (30 dias)</h3><table><tr><th>Conta</th><th>Quando</th><th>Post</th><th>Curtidas</th><th>Coment.</th><th>Alcance</th><th>Visualiz.</th></tr>{posts}</table>"
+             + f"<h3>Por dia</h3><table><tr><th>Conta</th><th>Dia</th><th>Alcance</th><th>Visualiz.</th><th>Interações</th><th>Novos seguidores</th></tr>{dias}</table>"
+             + "<p><small>Só leitura: nada aqui publica ou responde no Instagram. Dados para as rotinas em /instagram/dados (JSON).</small></p>")
+    return _pagina("Instagram", corpo)

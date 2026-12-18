@@ -1,0 +1,160 @@
+import json
+import os
+from datetime import datetime
+
+import pytest
+
+import instagram as ig
+
+
+class MetaFalso:
+    """Responde como o graph.instagram.com, guardando as chamadas."""
+
+    def __init__(self, recusar_token=False):
+        self.chamadas = []
+        self.recusar_token = recusar_token
+
+    def __call__(self, url, params):
+        self.chamadas.append((url, dict(params)))
+        if "?" in url:
+            from urllib.parse import parse_qsl
+            url, q = url.split("?", 1)
+            params = {**params, **dict(parse_qsl(q))}
+        if self.recusar_token:
+            raise ig.ErroMeta(400, {"error": {"code": 190, "message": "Error validating access token"}})
+        if url.endswith("/refresh_access_token"):
+            return {"access_token": "token-novo", "token_type": "bearer", "expires_in": 5184000}
+        if url.endswith("/me"):
+            return {"user_id": "1", "username": "mariabrasileira.contagem", "followers_count": 812, "media_count": 2}
+        if url.endswith("/me/media"):
+            if "after" in params:
+                return {"data": [{"id": "p2", "caption": "Vidros", "media_product_type": "FEED", "media_type": "IMAGE",
+                                  "timestamp": "2026-11-01T12:00:00+0000", "comments_count": 0, "like_count": 3}]}
+            return {"data": [{"id": "p1", "caption": "Limpeza de fachada", "media_product_type": "REELS", "media_type": "VIDEO",
+                              "permalink": "https://www.instagram.com/reel/x/", "timestamp": "2026-12-17T15:00:00+0000",
+                              "comments_count": 2, "like_count": 40}],
+                    "paging": {"next": "https://graph.instagram.com/v26.0/me/media?after=abc"}}
+        if url.endswith("/p1/comments"):
+            return {"data": [
+                {"id": "c1", "text": "Que trabalho lindo!", "username": "cliente1", "timestamp": "2026-12-17T16:00:00+0000",
+                 "replies": {"data": [{"id": "r1", "text": "Obrigada!", "username": "mariabrasileira.contagem",
+                                       "timestamp": "2026-12-17T17:00:00+0000"}]}},
+                {"id": "c2", "text": "Quanto custa?", "username": "cliente2", "timestamp": "2026-12-17T18:00:00+0000"}]}
+        if url.endswith("/p1/insights"):
+            assert "ig_reels_avg_watch_time" in params["metric"] and "impressions" not in params["metric"]
+            return {"data": [{"name": "reach", "values": [{"value": 900}]}, {"name": "views", "values": [{"value": 1500}]}]}
+        if url.endswith("/me/insights"):
+            m = params["metric"]
+            if m == "follower_count":
+                return {"data": [{"name": "follower_count", "values": [
+                    {"value": 4, "end_time": "2026-12-17T08:00:00+0000"}, {"value": 2, "end_time": "2026-12-18T08:00:00+0000"}]}]}
+            if m == "follower_demographics":
+                return {"data": [{"name": m, "total_value": {"breakdowns": [{"dimension_keys": [params["breakdown"]], "results": [
+                    {"dimension_values": ["Contagem, Minas Gerais"], "value": 300}]}]}}]}
+            if m == "follows_and_unfollows":
+                raise ig.ErroMeta(400, {"error": {"code": 100, "message": "metric not available"}})
+            return {"data": [{"name": m, "total_value": {"value": 10}}]}
+        raise AssertionError(url)
+
+
+def test_posts_seguem_paginas_e_param_no_limite():
+    meta = MetaFalso()
+    posts = ig.Cliente("t", meta).posts(limite=50)
+    assert [p["id"] for p in posts] == ["p1", "p2"]
+    # a 2a pagina usa o link "next" do Meta como veio (ja tem o token)
+    assert meta.chamadas[1][0].endswith("after=abc") and meta.chamadas[1][1] == {}
+
+
+def test_comentarios_marcam_respondido_e_nosso():
+    cli = ig.Cliente("t", MetaFalso())
+    planos = ig.comentarios_planos("contagem", "p1", cli.comentarios("p1"), "MariaBrasileira.Contagem")
+    por_id = {c["id"]: c for c in planos}
+    assert por_id["c1"]["respondido"] is True and por_id["c1"]["nosso"] is False
+    assert por_id["c2"]["respondido"] is False
+    assert por_id["r1"]["nosso"] is True and por_id["r1"]["pai_id"] == "c1"
+
+
+def test_metricas_do_dia_toleram_metrica_indisponivel():
+    m = ig.Cliente("t", MetaFalso()).metricas_dia(datetime(2026, 12, 17))
+    assert m["reach"] == 10 and "follows_and_unfollows" in m["_erros"]
+
+
+def test_seguidores_por_dia_em_horario_de_brasilia():
+    assert ig.Cliente("t", MetaFalso()).seguidores_por_dia() == {"2026-12-16": 4, "2026-12-17": 2}
+
+
+def test_publico_so_agregado():
+    pub = ig.Cliente("t", MetaFalso()).publico()
+    assert pub["city"] == {"Contagem, Minas Gerais": 300}
+
+
+def test_token_recusado_sobe_como_token_invalido():
+    with pytest.raises(ig.ErroMeta) as e:
+        ig.Cliente("t", MetaFalso(recusar_token=True)).metricas_dia(datetime(2026, 12, 17))
+    assert e.value.token_invalido
+
+
+def test_status_sem_token(monkeypatch):
+    monkeypatch.delenv("IG_TOKEN_CONTAGEM", raising=False)
+    monkeypatch.delenv("IG_TOKEN_BH", raising=False)
+    assert ig.resumo_status()[0] == "desligado"
+    assert not ig.ligado()
+
+
+# ------------------------------------------------------------------ com Postgres de verdade
+@pytest.fixture
+def banco(monkeypatch):
+    url = os.environ.get("IG_PG_URL") or os.environ.get("LEITOR_PG_URL")
+    if not url:
+        pytest.skip("defina IG_PG_URL para testar com Postgres")
+    import psycopg
+    with psycopg.connect(url, autocommit=True) as con:
+        for t in ("ig_tokens", "ig_posts", "ig_comentarios", "ig_dia", "ig_publico"):
+            con.execute(f"DROP TABLE IF EXISTS {t}")
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("IG_TOKEN_CONTAGEM", "token-da-variavel")
+    monkeypatch.delenv("IG_TOKEN_BH", raising=False)
+    monkeypatch.setattr(ig, "_pronto", False)
+    ig.ESTADO["contas"].clear()
+    return url
+
+
+def test_coleta_grava_e_entrega_para_as_rotinas(banco):
+    meta = MetaFalso()
+    est = ig.coletar(meta)
+    r = est["contas"]["contagem"]
+    assert r["ok"] and r["posts"] == 2 and r["comentarios"] == 3 and r["token"] == "em dia"
+    # 8 dias depois o servico renova; o token renovado passa a ser o usado e a variavel nao muda
+    import psycopg
+    with psycopg.connect(banco) as con:
+        con.execute("UPDATE ig_tokens SET renovado_em = now() - interval '8 days'")
+    assert ig.coletar(MetaFalso())["contas"]["contagem"]["token"] == "renovado"
+    with psycopg.connect(banco) as con:
+        assert ig.token_da_conta(con, "contagem") == "token-novo"
+    d = ig.dados(dias=400)
+    assert {p["id"] for p in d["posts"]} == {"p1", "p2"}
+    assert next(p for p in d["posts"] if p["id"] == "p1")["metricas"]["views"] == 1500
+    pend = [c for c in d["comentarios"] if not c["pai_id"] and not c["nosso"] and not c["respondido"]]
+    assert [c["id"] for c in pend] == ["c2"]
+    assert d["publico"][0]["dados"]["city"] == {"Contagem, Minas Gerais": 300}
+    assert any(x["metricas"].get("novos_seguidores") == 4 for x in d["por_dia"])
+    assert "token-novo" not in json.dumps(d) and "token-da-variavel" not in json.dumps(d)
+
+    # coleta seguinte: nao renova de novo (menos de 7 dias) e nao duplica
+    est = ig.coletar(MetaFalso())
+    assert est["contas"]["contagem"]["token"] == "em dia"
+    assert len(ig.dados(dias=400)["posts"]) == 2
+
+
+def test_token_novo_na_variavel_passa_a_valer(banco, monkeypatch):
+    ig.coletar(MetaFalso())
+    monkeypatch.setenv("IG_TOKEN_CONTAGEM", "colado-de-novo")
+    import psycopg
+    with psycopg.connect(banco) as con:
+        assert ig.token_da_conta(con, "contagem") == "colado-de-novo"
+
+
+def test_token_vencido_aparece_no_status(banco):
+    ig.coletar(MetaFalso(recusar_token=True))
+    cor, sit, faz = ig.resumo_status()
+    assert cor == "erro" and "gerar um novo" in faz
