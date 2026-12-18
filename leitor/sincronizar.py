@@ -374,6 +374,7 @@ def linha_cliente(c: dict, enderecos: list[dict] | None) -> dict:
         "animais": _texto(c.get("pets")),
         "status": nome_de(c.get("status")),
         "locais": [local(e) for e in (enderecos or []) if isinstance(e, dict)],
+        "alterado": None if c.get("updated_at") in (None, "") else str(c.get("updated_at")),
     }
 
 
@@ -454,6 +455,36 @@ def coletar_clientes(get: Get, pausa: float = 0.15, maximo: int = 8000,
             log.warning("limite de %d clientes atingido", maximo)
             break
     return saida
+
+
+def atualizar_clientes(get: Get, conhecidos: dict[int, str | None], gravar: Callable[[list[dict]], None],
+                       max_pedidos: int = 1500, entre: Callable[[], None] | None = None) -> dict:
+    """Atualizacao semanal: percorre a lista de clientes e so busca os enderecos de quem e novo ou mudou
+    (updated_at diferente). Para em `max_pedidos` enderecos; o resto fica para a semana seguinte."""
+    cont = {"lista": 0, "novos": 0, "alterados": 0, "sem_mudanca": 0, "parcial": False}
+    lote: list[dict] = []
+    for c in paginas(get, f"{API}/clients", {}, entre=entre):
+        if not c.get("id"):
+            continue
+        cont["lista"] += 1
+        cid = int(c["id"])
+        alterado = None if c.get("updated_at") in (None, "") else str(c.get("updated_at"))
+        if cid in conhecidos and (alterado is None or conhecidos[cid] == alterado):
+            cont["sem_mudanca"] += 1
+            continue
+        if cont["novos"] + cont["alterados"] >= max_pedidos:
+            cont["parcial"] = True
+            break
+        cont["alterados" if cid in conhecidos else "novos"] += 1
+        lote.append(linha_cliente(c, enderecos_de(_chamar(get, f"{API}/clients/{cid}/addresses"))))
+        if len(lote) >= 50:
+            gravar(lote)
+            lote = []
+        if entre:
+            entre()
+    if lote:
+        gravar(lote)
+    return cont
 
 
 def buscar_cliente_por_telefone(get: Get, telefone: str) -> list[dict]:
@@ -543,6 +574,7 @@ CREATE INDEX IF NOT EXISTS conexao_clientes_finais ON conexao_clientes USING GIN
 ALTER TABLE conexao_profissionais ADD COLUMN IF NOT EXISTS ficha_em TIMESTAMPTZ;
 ALTER TABLE conexao_clientes ADD COLUMN IF NOT EXISTS historico JSONB;
 ALTER TABLE conexao_clientes ADD COLUMN IF NOT EXISTS historico_em TIMESTAMPTZ;
+ALTER TABLE conexao_clientes ADD COLUMN IF NOT EXISTS conexao_alterado TEXT;
 CREATE TABLE IF NOT EXISTS conexao_turnos (id TEXT PRIMARY KEY, nome TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS conexao_execucoes (
     id BIGSERIAL PRIMARY KEY, tipo TEXT NOT NULL, inicio TIMESTAMPTZ NOT NULL, fim TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -649,14 +681,15 @@ class Banco:
                 con.execute(
                     """INSERT INTO conexao_profissionais (id, nome, status, ativo, cidade, bairro, preferencia,
                        preferencia_id, fumante, medo_animais, habilidades, contratacao, disponibilidade, ausencias,
-                       observacoes, consideracoes) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s)
+                       observacoes, consideracoes, ficha_em)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,now())
                        ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome, status=EXCLUDED.status, ativo=EXCLUDED.ativo,
                        cidade=EXCLUDED.cidade, bairro=EXCLUDED.bairro, preferencia=EXCLUDED.preferencia,
                        preferencia_id=EXCLUDED.preferencia_id, fumante=EXCLUDED.fumante,
                        medo_animais=EXCLUDED.medo_animais, habilidades=EXCLUDED.habilidades,
                        contratacao=EXCLUDED.contratacao, disponibilidade=EXCLUDED.disponibilidade,
                        ausencias=EXCLUDED.ausencias, observacoes=EXCLUDED.observacoes,
-                       consideracoes=EXCLUDED.consideracoes, atualizado=now()""",
+                       consideracoes=EXCLUDED.consideracoes, ficha_em=EXCLUDED.ficha_em, atualizado=now()""",
                     (p["id"], p["nome"], p["status"], p["ativo"], p["cidade"], p["bairro"], p["preferencia"],
                      None if p["preferencia_id"] is None else str(p["preferencia_id"]), _b(p["fumante"]),
                      p["medo_animais"], p["habilidades"], p["contratacao"],
@@ -672,16 +705,23 @@ class Banco:
                 ids.append(c["id"])
                 con.execute(
                     """INSERT INTO conexao_clientes (id, nome, tipo, razao_social, telefones, finais, aceita_fumante,
-                       animais, status, locais) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
+                       animais, status, locais, conexao_alterado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)
                        ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome, tipo=EXCLUDED.tipo,
                        razao_social=EXCLUDED.razao_social, telefones=EXCLUDED.telefones, finais=EXCLUDED.finais,
                        aceita_fumante=EXCLUDED.aceita_fumante, animais=EXCLUDED.animais, status=EXCLUDED.status,
-                       locais=EXCLUDED.locais, atualizado=now()""",
+                       locais=EXCLUDED.locais,
+                       conexao_alterado=COALESCE(EXCLUDED.conexao_alterado, conexao_clientes.conexao_alterado),
+                       atualizado=now()""",
                     (c["id"], c["nome"], c["tipo"], c["razao_social"], c["telefones"],
                      [final_tel(t) for t in c["telefones"]], _b(c["aceita_fumante"]), c["animais"], c["status"],
-                     json.dumps(c["locais"], ensure_ascii=False)))
+                     json.dumps(c["locais"], ensure_ascii=False), c.get("alterado")))
             if completo and ids:
                 con.execute("DELETE FROM conexao_clientes WHERE NOT (id = ANY(%s))", (ids,))
+
+    def clientes_conhecidos(self) -> dict[int, str | None]:
+        """id -> "updated_at" do Conexao na ultima leitura (para a atualizacao semanal ler so o que mudou)."""
+        with self._con() as con:
+            return {int(r[0]): r[1] for r in con.execute("SELECT id, conexao_alterado FROM conexao_clientes").fetchall()}
 
     def gravar_ficha(self, p: dict) -> None:
         """Ficha de UMA profissional (consulta pontual): so os campos da ficha, sem mexer na grade semanal."""

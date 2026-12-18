@@ -196,6 +196,7 @@ BR = ZoneInfo("America/Sao_Paulo")
 
 def test_rotina_horarios_e_relogin(monkeypatch):
     monkeypatch.setenv("CONEXAO_ROTINAS", "1")
+    monkeypatch.setenv("CONEXAO_SEMANAL", "0")  # a semanal de sabado tem teste proprio
     monkeypatch.setattr(s.time, "sleep", lambda *_: None)
     api = ApiFalsa()
     aberturas = []
@@ -507,3 +508,49 @@ def test_ficha_aninhada_em_provider_e_business_unit_provider():
     assert "somente empresa" in c["business_unit_provider.considerations"]
     assert "Comercial" in c["provider.service_preference.name"]
     assert not any(k.startswith("meta") for k in c)
+
+
+def test_atualizacao_semanal_de_sabado(monkeypatch):
+    monkeypatch.setenv("CONEXAO_SEMANAL_INTERVALO_S", "0")
+    monkeypatch.setenv("CONEXAO_INTERVALO_S", "0")
+    api = ApiFalsa(clientes=3)
+    for i, c in enumerate(api.clientes):
+        c["updated_at"] = f"2026-12-0{i + 1}"
+
+    class Banco(BancoFalso):
+        def __init__(self):
+            super().__init__()
+            self.conhecidos = {100: "2026-12-01", 101: "velho"}  # 100 igual, 101 mudou, 102 novo
+            self.gravados = []
+
+        def clientes_conhecidos(self):
+            return dict(self.conhecidos)
+
+        def gravar_clientes(self, l, completo):
+            assert completo is False
+            self.gravados += l
+
+    relogio = [datetime(2026, 12, 18, 10, 0, tzinfo=BR)]  # sexta: nao roda
+    banco = Banco()
+    r = Rotina(banco, lambda: (api, lambda: None), agora=lambda: relogio[0])
+    assert not r.semanal_devida(relogio[0])
+    relogio[0] = datetime(2026, 12, 19, 5, 0, tzinfo=BR)  # sabado antes das 6h
+    assert not r.semanal_devida(relogio[0])
+    relogio[0] = datetime(2026, 12, 19, 6, 30, tzinfo=BR)
+    r.passo()
+    tipo, ok, _, cont = banco.reg[-1]
+    assert tipo == "semanal" and ok, banco.reg
+    assert cont["profissionais"] == 1 and cont["novos"] == 1 and cont["alterados"] == 1 and cont["sem_mudanca"] == 1
+    assert sorted(c["id"] for c in banco.gravados) == [101, 102] and banco.gravados[0]["alterado"]
+    enderecos = [c for c, _ in api.chamadas if c.endswith("/addresses")]
+    assert len(enderecos) == 2  # quem nao mudou nao e consultado de novo
+    relogio[0] += timedelta(hours=3)
+    assert not r.semanal_devida(relogio[0])  # 1x por sabado
+    assert r.intervalo_minimo == 0.0
+
+
+def test_semanal_limite_de_clientes(monkeypatch):
+    api = ApiFalsa(clientes=5)
+    gravados = []
+    cont = s.atualizar_clientes(api, {}, gravados.extend, max_pedidos=2)
+    assert cont["parcial"] and cont["novos"] == 2 and len(gravados) == 2

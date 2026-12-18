@@ -530,7 +530,7 @@ def ler_dia_no_leitor(dia: date, limite: float | None = None) -> str:
     return estado
 
 
-_FICHAS_DIAS = 7
+_FICHAS_DIAS = 8  # a atualizacao de sabado relê todas; 8 dias cobre a semana
 
 
 def ler_fichas_no_leitor(ids: list, limite: float = 8.0) -> bool:

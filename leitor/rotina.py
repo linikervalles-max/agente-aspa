@@ -57,6 +57,7 @@ class Rotina:
         self._dias_lidos: dict[str, tuple[float, dict]] = {}
         self._semana_em = -1e9
         self.ultima_falha: datetime | None = None
+        self.intervalo_minimo = 0.0
 
     # ------------------------------------------------------------------ sessao
     def _entrar(self) -> None:
@@ -79,6 +80,7 @@ class Rotina:
             intervalo = float(os.environ.get("CONEXAO_INTERVALO_S", "1.5"))
         except ValueError:
             intervalo = 1.5
+        intervalo = max(intervalo, self.intervalo_minimo)  # atualizacao de sabado: bem mais devagar
         espera = self._ultimo_pedido + intervalo - time.monotonic()
         if espera > 0:
             time.sleep(espera)
@@ -126,6 +128,64 @@ class Rotina:
             return False  # depois de falha de login, espera mais antes de tentar de novo
         minutos = self.min_agenda if self.no_horario(agora) else self.min_agenda_fora
         return agora - t >= timedelta(minutes=minutos)
+
+    def semanal_devida(self, agora: datetime) -> bool:
+        """Atualizacao semanal do cadastro (De 18/12): sabado a partir das 6h, devagar, 1x por semana.
+        CONEXAO_SEMANAL=0 desliga; CONEXAO_SEMANAL_DIA (0=segunda ... 5=sabado) e CONEXAO_SEMANAL_HORA mudam."""
+        if os.environ.get("CONEXAO_SEMANAL", "1") == "0" or self.falhas_login >= 3:
+            return False
+        if agora.weekday() != _env_int("CONEXAO_SEMANAL_DIA", 5):
+            return False
+        if not (_env_int("CONEXAO_SEMANAL_HORA", 6) <= agora.hour < _env_int("CONEXAO_SEMANAL_FIM", 20)):
+            return False
+        t = self.tentou.get("semanal")
+        if t and agora - t < timedelta(hours=2):
+            return False  # falhou ha pouco: tenta de novo so 2 h depois (no maximo umas 6 vezes no sabado)
+        ult = self.banco.ultima_ok("semanal")
+        return ult is None or (ult.astimezone(BR) if ult.tzinfo else ult).date() < agora.date()
+
+    def rodar_semanal(self) -> dict:
+        inicio = self.agora()
+        self.tentou["semanal"] = inicio
+        self.estado["rodando"] = "atualizacao semanal do cadastro"
+        try:
+            self.intervalo_minimo = float(os.environ.get("CONEXAO_SEMANAL_INTERVALO_S", "6"))
+        except ValueError:
+            self.intervalo_minimo = 6.0
+        cont: dict = {}
+        try:
+            profs = s.coletar_profissionais(self.get, inicio.date(), entre=self.atender_fila)
+            if not profs:
+                raise s.FalhaLeitura("lista de profissionais vazia")
+            self.banco.gravar_profissionais(profs)
+            cont["profissionais"] = len(profs)
+            cont.update(s.atualizar_clientes(self.get, self.banco.clientes_conhecidos(),
+                                             lambda l: self.banco.gravar_clientes(l, completo=False),
+                                             max_pedidos=_env_int("CONEXAO_SEMANAL_MAX_CLIENTES", 1500),
+                                             entre=self.atender_fila))
+            self.banco.registrar("semanal", inicio, True, contagens=cont)
+            self.falhas_login = 0
+            log.info("semanal ok: %s", cont)
+        except Exception as e:  # noqa: BLE001
+            erro = f"{type(e).__name__}: {str(e)[:500]}"
+            log.warning("semanal falhou: %s", erro)
+            cont["erro"] = erro
+            try:
+                self.banco.registrar("semanal", inicio, False, erro, contagens=cont)
+            except Exception:
+                log.exception("nem consegui registrar a falha")
+            if isinstance(e, s.SessaoCaiu):
+                self._sair()
+            if type(e).__name__ == "LoginFalhou":
+                self.falhas_login += 1
+                self.ultima_falha = self.agora()
+                if "login 401" in str(e):
+                    self.falhas_login = 3
+        finally:
+            self.intervalo_minimo = 0.0
+            self.estado["rodando"] = None
+            s.PROGRESSO.clear()
+        return cont
 
     def reativacao_devida(self, agora: datetime) -> bool:
         """REATIVACAO=1 liga. 1x por dia, a partir de REATIVACAO_HORA (21h), fora do horario da agenda."""
@@ -221,6 +281,8 @@ class Rotina:
         return resultado
 
     def passo(self) -> None:
+        if self.semanal_devida(self.agora()):
+            self.rodar_semanal()
         if self.falhas_login < 3 and self.reativacao_devida(self.agora()):
             self.rodar_reativacao()
         if self.falhas_login < 3 and self.pos_servico_devida(self.agora()):
