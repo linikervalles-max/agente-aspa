@@ -975,6 +975,12 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
     if msgs and msgs[-1]["role"] == "user":
         anterior = msgs.pop()
         atual = [{"type": "text", "text": anterior["content"]}, *atual]
+    if len(msgs) >= 1 and os.environ.get("AGENTE_CACHE_HISTORICO", "1") != "0":
+        # cache do historico (De 18/12, custo): o que ja foi dito fica guardado e a proxima mensagem so le do cache
+        ult = msgs[-1]
+        texto_ult = ult["content"] if isinstance(ult["content"], str) else None
+        if texto_ult:
+            ult["content"] = [{"type": "text", "text": texto_ult, "cache_control": {"type": "ephemeral"}}]
     msgs.append({"role": "user", "content": atual})
     return msgs
 
@@ -1381,6 +1387,11 @@ class AgenteAspa:
             ],
             messages=mensagens,
         )
+        u = getattr(resposta, "usage", None)
+        if u is not None:  # so numeros, sem conteudo: para medir o custo por mensagem
+            log.info("uso da IA: entrada=%s cache_lido=%s cache_gravado=%s saida=%s",
+                     getattr(u, "input_tokens", "?"), getattr(u, "cache_read_input_tokens", "?"),
+                     getattr(u, "cache_creation_input_tokens", "?"), getattr(u, "output_tokens", "?"))
         if resposta.stop_reason == "refusal":
             raise RuntimeError("modelo recusou a resposta")
         texto = "".join(b.text for b in resposta.content if getattr(b, "type", "") == "text")

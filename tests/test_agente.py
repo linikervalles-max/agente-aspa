@@ -58,7 +58,8 @@ def test_contexto_volta_e_historico_vai_ao_modelo():
     out2 = ag.processar(corpo("Savassi", context=json.dumps(out1["context"])))  # Aspa pode devolver como string
     msgs = cli.chamadas[1]["messages"]
     assert msgs[0]["role"] == "user" and "Limpeza de vidros" in msgs[0]["content"]
-    assert msgs[1] == {"role": "assistant", "content": "Qual o bairro?"}
+    assert msgs[1] == {"role": "assistant", "content": [
+        {"type": "text", "text": "Qual o bairro?", "cache_control": {"type": "ephemeral"}}]}  # cache do historico
     assert out2["context"]["pedido"]["bairro"] == "Savassi"
 
 
