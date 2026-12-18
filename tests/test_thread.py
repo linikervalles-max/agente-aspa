@@ -24,3 +24,9 @@ def test_thread_vai_ao_modelo_e_nao_cumprimenta():
     msgs = agente._montar_mensagens(ctx, [{"type": "text", "text": "ok"}])
     tudo = json.dumps(msgs, ensure_ascii=False)
     assert "PRIMEIRO contato" not in tudo and "não cumprimente de novo" in tudo.lower() or "NÃO cumprimente" in tudo
+
+
+def test_thread_com_anexo_sem_texto():
+    from agente import texto_da_thread
+    t = texto_da_thread('[{"from": "client", "text": "segue"}, {"from": "agent", "media": {"url": "x.pdf"}}]')
+    assert t.splitlines() == ["Cliente: segue", "Equipe/Mari: [anexo]"]

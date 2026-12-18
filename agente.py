@@ -775,6 +775,8 @@ def texto_da_thread(thread: Any, limite: int = 6000) -> str:
                 linhas.append(str(m))
                 continue
             texto = next((m[k] for k in _CHAVES_TEXTO if isinstance(m.get(k), str) and m.get(k).strip()), "")
+            if not texto and any(m.get(k) for k in ("attachment", "media", "file", "url", "document", "image", "audio")):
+                texto = "[anexo]"  # boleto, foto, audio... sem texto (thread so com anexos vinha com 0 linhas)
             if not texto:
                 continue
             autor = ""
