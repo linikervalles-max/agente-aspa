@@ -51,6 +51,9 @@ from area import achar_cep, verificar_cep
 from agente import MAX_HISTORICO, MENSAGEM_FALHA, ROTULOS_DESTINO, AgenteAspa
 
 logging.basicConfig(level=logging.INFO)
+# a URL de cada pedido aparecia no log com a chave do Google Maps (?key=...): so avisos/erros do httpx
+for _nome in ("httpx", "httpx2", "httpcore"):
+    logging.getLogger(_nome).setLevel(logging.WARNING)
 app = FastAPI(title="Agente Maria Brasileira")
 
 
