@@ -1693,6 +1693,14 @@ class AgenteAspa:
             ctx.setdefault("cobranca", {})["doc_informado"] = achado  # guardado so no context, fora do historico
         texto_hist = asaas.mascarar_documentos(texto_hist)
         ctx["_ultimo_cliente"] = texto_hist
+        if ctx.get("transferido") and os.environ.get("AGENTE_SILENCIO_APOS_TRANSFERENCIA", "1") != "0":
+            # De 18/12: depois de passar para a equipe a Mari nao responde mais ("Combinado, fico aguardando"
+            # vinha de volta e ela falava junto com a atendente). So devolve o mesmo destino para o Aspa.
+            ctx["historico"].append({"de": "cliente", "texto": texto_hist})
+            ctx["_novas"] = ctx["historico"][-1:]
+            log.info("phone=%s destino=%s (ja transferida, sem resposta)", phone[-4:], ctx["transferido"])
+            return {"context": ctx, "messages": [], "variable": ctx["transferido"],
+                    "summary": ctx.get("quadro_para_equipe", "")}
         if corpo.get("_url_base"):
             _URL_BASE["v"] = corpo["_url_base"]
         extras_cx = self._extras_publicos(ctx)

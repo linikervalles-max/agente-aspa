@@ -176,6 +176,7 @@ def test_mensagem_depois_de_transferir_e_atendimento_novo(monkeypatch):
 
 def test_com_janela_apos_transferencia_continua_a_mesma_conversa(monkeypatch):
     import agente
+    monkeypatch.setenv("AGENTE_SILENCIO_APOS_TRANSFERENCIA", "0")
     monkeypatch.setattr(agente, "HORAS_APOS_TRANSFERENCIA", 4.0)
     cli = ClienteFalso([decisao(["Sinto muito."], destino="reclamacao", resumo="atraso"),
                         decisao(["Já estou vendo isso."], destino="reclamacao")])
@@ -525,7 +526,8 @@ def test_retomada_no_dia_seguinte_transfere_e_nao_recumprimenta():
     assert _ag._menos_robo(["Oi, Liniker! Tudo bem por aí? Em que dia você quer?"], [{"de": "agente", "texto": "x"}]) == ["Em que dia você quer?"]
 
 
-def test_mensagem_logo_apos_transferir_nao_zera_a_conversa():
+def test_mensagem_logo_apos_transferir_nao_zera_a_conversa(monkeypatch):
+    monkeypatch.setenv("AGENTE_SILENCIO_APOS_TRANSFERENCIA", "0")
     # caso Liniker (14/12): Aspa nao encerrou o bot; "ok, pode confirmar" logo depois recomecava do zero
     d1 = decisao(["Estou encaminhando para confirmar o agendamento e te retorno por aqui."], servico="limpeza residencial",
                  data_desejada="quarta 16/12")
@@ -557,3 +559,15 @@ def test_fora_da_area_encerra_direto(monkeypatch):
     out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("moro no Padre Eustáquio"))
     assert out["variable"] == "encerrar" and out["context"]["transferido"] == "fora_area"
     assert "Fora da área" in out["summary"]
+
+
+def test_depois_de_transferir_fica_em_silencio(monkeypatch):
+    # caso 18/12: cliente fechou, Mari passou para a equipe e respondeu de novo ao "Combinado, fico aguardando"
+    monkeypatch.delenv("AGENTE_SILENCIO_APOS_TRANSFERENCIA", raising=False)
+    d1 = decisao(["Já estou passando para agendar."], destino="orcamento", servico="diária 6h")
+    out = AgenteAspa(cliente=ClienteFalso([d1]), documento="doc").processar(corpo("pode agendar"))
+    assert out["variable"] == "orcamento"
+    cli = ClienteFalso([])
+    out2 = AgenteAspa(cliente=cli, documento="doc").processar(corpo("Combinado, fico aguardando", context=out["context"]))
+    assert out2["messages"] == [] and out2["variable"] == "orcamento" and not cli.chamadas
+    assert out2["context"]["historico"][-1] == {"de": "cliente", "texto": "Combinado, fico aguardando"}
