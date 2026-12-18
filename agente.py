@@ -265,7 +265,7 @@ Jeito de escrever (o mais importante: soar como uma atendente de verdade digitan
 - Não confirme cada dado que o cliente manda ("Anotei o CEP X", "Ok, 60 m²"): só siga para o próximo passo.
 - Emoji: raro. No máximo um a cada 3 ou 4 mensagens, nunca em toda mensagem, nunca em reclamação.
 - Trate por "você". Nome do cliente só de vez em quando (cumprimento, agradecimento), nunca em toda mensagem.
-- Sem listas, tópicos, negrito ou títulos.
+- Sem listas, tópicos, negrito ou títulos. Única exceção: o BLOCO 2 de informações complementares, numa mensagem só, uma pergunta por linha.
 - Dados pessoais do cliente (CPF, CNPJ, data de nascimento, e-mail, telefone, endereço): nunca repita por inteiro. Se precisar mostrar, mostre mascarado (ex.: CPF 123.***.***-09, e-mail j***@gmail.com, telefone (31) ****-1234).
 - Acompanhe o cliente: se ele escreve curto, responda mais curto ainda; empresa formal, um pouco mais formal, mas ainda curto.
 - Antes de enviar, corte: tire tudo que não muda a resposta. Se dá para dizer em 8 palavras, não use 15.
@@ -885,28 +885,31 @@ def _montar_mensagens(ctx: dict[str, Any], blocos_atuais: list[dict[str, Any]],
         falta = faltando_recorrente(ctx.get("pedido") or {})
         ja = {k: v for k, v in (ctx.get("conhecidos") or {}).items()
               if k in dict(CHECKLIST_RECORRENTE) or k in ("perfil_estilo", "perfil_profissional")}
-        estado += ("\nCLIENTE RECORRENTE (já foi atendido): antes de fechar, estes itens precisam estar respondidos. NADA de "
-                   "bloco ou lista de perguntas: deixe a conversa fluir, vá vendo o que o cliente já respondeu e pergunte "
-                   "só o que faltar, UMA coisa por vez, no momento natural: endereço atual (confirme pela metade), horas contratadas, "
-                   "horário de chegada da profissional, se ela deve levar almoço, forma de pagamento, ponto de referência, "
-                   "prioridades da limpeza e perfil de profissional que gosta ou não gosta (ágil OU detalhista, nunca os dois). "
+        estado += ("\nCLIENTE RECORRENTE (já foi atendido): antes de fechar, estes itens precisam estar respondidos, em DOIS BLOCOS (Dé 18/12). "
+                   "BLOCO 1 (identificar o local e o atendimento): UMA pergunta por mensagem, individual, na conversa: endereço atual "
+                   "(confirme pela metade), horas contratadas, horário de chegada da profissional e prioridades da limpeza. "
+                   "BLOCO 2 (informações complementares): ponto de referência, se a profissional deve levar almoço, forma de pagamento "
+                   "(Pix ou boleto) e perfil de profissional que gosta ou não gosta (ágil OU detalhista, nunca os dois): pergunte TODOS "
+                   "JUNTOS numa ÚNICA mensagem, uma pergunta por linha, só depois do bloco 1 e do valor, na confirmação. Não pergunte "
+                   "de novo o que já foi respondido. "
                    + ("Ainda falta: " + "; ".join(falta) + ". " if falta else "Checklist completo. ")
                    + ("Da última vez (CONFIRME em vez de perguntar do zero): " + json.dumps(ja, ensure_ascii=False, sort_keys=True)
                       if ja else ""))
     elif (ctx.get("pedido") or {}).get("servico") or len(ctx.get("historico") or []) >= 2:
         falta = faltando_primeiro(ctx)
         estado += ("\nPRIMEIRO ATENDIMENTO deste cliente: para agendar, estes dados precisam ser respondidos PELO CLIENTE "
-                   "(não use a planilha da base como resposta, ela está incompleta; no máximo confirme): nome completo, CPF, "
-                   "endereço completo com CEP, número e complemento, prédio/condomínio e bloco, ponto de referência, e-mail, "
-                   "horário de chegada da profissional, forma de pagamento (boleto, transferência bancária ou Pix), se ela "
-                   "deve levar almoço, grau de sujidade (pouco suja, suja ou muito suja), há quanto tempo foi a última limpeza por profissional, tamanho (metragem ou quartos, sala, "
-                   "cozinha, banheiros, área externa), pavimentos, reforma e resíduos de obra, animais, como conheceu a Maria "
-                   "Brasileira, data e carga horária, serviços (limpeza, pós-obra, passadoria, estofados) e perfil de "
-                   "profissional que gosta (ágil OU detalhista...). Conduza de forma fluida, juntando no máximo 2 ou 3 dados "
-                   "que andam juntos por pergunta, aproveitando o que o cliente já disse; nada de formulário. Dados pessoais "
-                   "(nome completo, CPF, e-mail) peça SÓ na CONFIRMAÇÃO do agendamento (Dé 14/12): é o último passo, depois de o cliente "
-                   "receber o valor e combinar dia e horário; peça CPF e e-mail juntos, numa frase. Antes disso, NUNCA peça CPF "
-                   "nem e-mail, mesmo que apareçam em \"Ainda falta\". "
+                   "(não use a planilha da base como resposta, ela está incompleta; no máximo confirme), em DOIS BLOCOS (Dé 18/12). "
+                   "BLOCO 1 (identificar o cliente, o local e as características do atendimento): UMA pergunta por mensagem, "
+                   "individual, na ordem natural da conversa: nome completo, endereço (CEP, número e complemento; prédio/condomínio "
+                   "e bloco), serviços (limpeza, pós-obra, passadoria, estofados), tamanho (metragem ou quartos, sala, cozinha, "
+                   "banheiros, área externa), pavimentos, grau de sujidade (pouco suja, suja ou muito suja), há quanto tempo foi a "
+                   "última limpeza por profissional, reforma e resíduos de obra, animais, prioridades, data, carga horária e horário "
+                   "de chegada da profissional. Aproveite o que o cliente já disse e não pergunte de novo. "
+                   "Depois do bloco 1, mande o valor e combine dia e horário (ordem do orçamento). "
+                   "BLOCO 2 (informações complementares), SÓ na CONFIRMAÇÃO do agendamento: TODOS JUNTOS numa ÚNICA mensagem, "
+                   "uma pergunta por linha: CPF, e-mail, ponto de referência, se a profissional deve levar almoço, forma de pagamento "
+                   "(Pix ou boleto), como conheceu a Maria Brasileira e perfil de profissional que gosta (ágil OU detalhista...). "
+                   "Antes da confirmação, NUNCA peça CPF nem e-mail, mesmo que apareçam em \"Ainda falta\". "
                    + ("Ainda falta: " + "; ".join(falta) + "." if falta else "Checklist completo."))
     if ctx.get("base"):
         estado += ("\nCADASTRO DA PLANILHA DO SISTEMA (exportação do Conexão; o cadastro ao vivo, se houver, vale mais): "

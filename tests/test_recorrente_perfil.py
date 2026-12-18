@@ -33,7 +33,7 @@ def test_prompt_e_quadro_do_recorrente():
     ctx["conhecidos"] = {"pedidos_anteriores": [{"servico": "residencial"}], "almoco": "cliente oferece"}
     out = ag.processar(corpo("quero agendar de novo", context=ctx))
     sistema = str(cli.chamadas[-1])
-    assert "CLIENTE RECORRENTE" in sistema and "NADA de bloco" in sistema and "cliente oferece" in sistema
+    assert "CLIENTE RECORRENTE" in sistema and "BLOCO 2" in sistema and "cliente oferece" in sistema
     q = out.get("summary") or out["context"].get("quadro_para_equipe", "")
     assert "Prioridades: armários da cozinha" in q and "detalhista" in q and "FALTOU" in q
 
