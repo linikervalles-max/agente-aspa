@@ -1889,6 +1889,8 @@ class AgenteAspa:
             ctx["transferido"] = destino
             ctx.setdefault("transferido_em", time.time())
             saida["variable"] = destino
+            if destino == "fora_area":  # Dé 18/12: contato da outra unidade ja foi passado, encerra direto
+                saida["variable"] = os.environ.get("AGENTE_VARIABLE_FORA_AREA", "encerrar")
             ctx["quadro_para_equipe"] = quadro_resumo(ctx, destino, phone)
             saida["summary"] = ctx["quadro_para_equipe"]  # so para a equipe; o Aspa ignora se nao usar o campo
         log.info("phone=%s destino=%s tempo=%.1fs", phone[-4:], destino, time.monotonic() - inicio)

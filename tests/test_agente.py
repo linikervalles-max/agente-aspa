@@ -548,3 +548,12 @@ def test_sem_conclusao_no_aspa_continua_a_mesma_conversa_sem_limite_de_tempo(mon
     out = AgenteAspa(cliente=ClienteFalso([decisao(["Já está com a equipe."])]), documento="doc").processar(
         corpo("ok", context=out["context"]))
     assert "anterior" not in out["context"] and out.get("variable") == "orcamento"
+
+
+def test_fora_da_area_encerra_direto(monkeypatch):
+    monkeypatch.delenv("AGENTE_VARIABLE_FORA_AREA", raising=False)
+    cli = ClienteFalso([decisao(["Esse bairro é atendido pela unidade Prado: (31) 0000-0000."], destino="fora_area",
+                                resumo="bairro de outra unidade")])
+    out = AgenteAspa(cliente=cli, documento="doc").processar(corpo("moro no Padre Eustáquio"))
+    assert out["variable"] == "encerrar" and out["context"]["transferido"] == "fora_area"
+    assert "Fora da área" in out["summary"]
