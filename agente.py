@@ -1346,7 +1346,8 @@ class AgenteAspa:
         if ctx["_fora_expediente"]:
             partes.append(expediente.texto_para_o_modelo(ctx["_fora_expediente"]))
         try:
-            minima = expediente.data_minima(cidade=(ctx.get("area") or {}).get("cidade") or "Belo Horizonte")
+            minima = (expediente.data_minima(cidade=(ctx.get("area") or {}).get("cidade") or "Belo Horizonte")
+                      if os.environ.get("AGENTE_DATA_MINIMA", "1") != "0" else None)
         except Exception:
             minima = None
         ctx["_data_minima"] = minima.isoformat() if minima else ""

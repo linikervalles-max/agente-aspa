@@ -2,6 +2,8 @@ import os
 
 # Os testes comparam textos exatos: o aviso de privacidade é testado à parte.
 os.environ.setdefault("AGENTE_AVISO_PRIVACIDADE", "")
+# a data minima de fim de semana depende do dia em que os testes rodam: testada a parte (test_eoc)
+os.environ.setdefault("AGENTE_DATA_MINIMA", "0")
 
 # Sem rede nos testes: feriados usam so a lista fixa, CNPJ nao consulta.
 import pytest  # noqa: E402
