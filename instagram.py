@@ -49,7 +49,7 @@ METRICAS_POST = {
 }
 # metricas da conta somadas por dia (metric_type=total_value) e seguidores (serie diaria)
 METRICAS_CONTA = ["reach", "views", "accounts_engaged", "total_interactions", "profile_links_taps", "follows_and_unfollows"]
-PUBLICO = ["city", "age", "gender"]
+PUBLICO = ["city", "age", "gender", "age,gender"]
 
 Http = Callable[[str, dict], Any]   # (url, params) -> json; levanta ErroMeta se o Meta recusar
 
@@ -520,7 +520,7 @@ def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | N
 
     mes = agora.strftime("%Y-%m")
     if not con.execute("SELECT 1 FROM ig_publico WHERE conta = %s AND mes = %s AND atualizado_em > now() - interval '1 day' "
-                       "AND NOT dados ? '_erros'",
+                       "AND NOT dados ? '_erros' AND dados ? 'age,gender'",
                        (conta, mes)).fetchone():
         pub = cli.publico()
         con.execute("""INSERT INTO ig_publico (conta, mes, dados) VALUES (%s, %s, %s)
@@ -773,6 +773,60 @@ def pendentes(atualizar: bool = False, dias: int = 30) -> dict:
             "ultima_coleta": datetime.fromtimestamp(ult, BR).isoformat(timespec="seconds") if ult else None,
             "contas_ok": {c: bool(ESTADO["contas"].get(c, {}).get("ok")) for c in contas_configuradas()},
             "total": len(itens), "pendentes": itens}
+
+
+CONTA_PAINEL = {"contagem": "Maria Brasileira Contagem", "bh": "Maria Brasileira BH Centro-Sul"}
+
+
+def painel(dias: int = 60) -> dict:
+    """As 5 tabelas do Instagram do painel de inteligencia, com as mesmas colunas que o Windsor dava
+    (ig_daily, ig_profile, ig_posts, ig_city, ig_demo). So numeros agregados e legendas dos nossos posts."""
+    with _con() as con:
+        _garantir(con)
+        cur = con.cursor()
+        daily, perfil, posts, cidades, demo = [], [], [], [], []
+        cur.execute("SELECT conta, dia, metricas FROM ig_dia WHERE dia > current_date - %s AND dia < current_date "
+                    "ORDER BY dia, conta", (dias,))
+        for conta, dia, m in cur.fetchall():
+            if conta not in CONTA_PAINEL or "reach" not in (m or {}):
+                continue
+            daily.append({"account_name": CONTA_PAINEL[conta], "date": dia.isoformat(),
+                          "reach": m.get("reach"), "views": m.get("views"),
+                          "follower_count_1d": m.get("novos_seguidores"),
+                          "profile_links_taps": m.get("profile_links_taps"),
+                          "total_interactions": m.get("total_interactions")})
+        for conta in CONTA_PAINEL:
+            seg = (ESTADO["contas"].get(conta) or {}).get("seguidores")
+            if seg is None:
+                r = con.execute("SELECT (metricas->>'seguidores_total')::int FROM ig_dia WHERE conta = %s "
+                                "AND metricas ? 'seguidores_total' ORDER BY dia DESC LIMIT 1", (conta,)).fetchone()
+                seg = r[0] if r else None
+            n = con.execute("SELECT count(*) FROM ig_posts WHERE conta = %s AND coalesce(formato, '') <> 'STORY'",
+                            (conta,)).fetchone()[0]
+            perfil.append({"account_name": CONTA_PAINEL[conta], "followers_count": seg, "media_count": n})
+        cur.execute("SELECT conta, publicado_em, tipo, formato, legenda, link, metricas FROM ig_posts "
+                    "WHERE publicado_em > now() - interval '30 days' AND coalesce(formato, '') <> 'STORY' "
+                    "ORDER BY publicado_em DESC")
+        for conta, quando, tipo, formato, legenda, link, m in cur.fetchall():
+            if conta not in CONTA_PAINEL:
+                continue
+            m = m or {}
+            posts.append({"account_name": CONTA_PAINEL[conta], "date": quando.astimezone(BR).date().isoformat(),
+                          "media_type": "REELS" if formato == "REELS" else tipo, "media_caption": legenda or "",
+                          "media_permalink": link, "media_reach": m.get("reach"), "media_views": m.get("views"),
+                          "media_engagement": m.get("total_interactions"), "media_shares": m.get("shares")})
+        cur.execute("SELECT DISTINCT ON (conta) conta, dados FROM ig_publico ORDER BY conta, mes DESC")
+        for conta, dados in cur.fetchall():
+            if conta not in CONTA_PAINEL:
+                continue
+            for cidade, n in ((dados or {}).get("city") or {}).items():
+                cidades.append({"account_name": CONTA_PAINEL[conta], "city": cidade, "audience_city_size": n})
+            for chave, n in ((dados or {}).get("age,gender") or {}).items():
+                idade, _, genero = chave.partition("|")
+                demo.append({"account_name": CONTA_PAINEL[conta], "audience_gender_age_name": f"{genero or 'U'}.{idade}",
+                             "audience_gender_age_size": n})
+    return {"gerado_em": datetime.now(BR).isoformat(timespec="seconds"), "ig_daily": daily, "ig_profile": perfil,
+            "ig_posts": posts, "ig_city": cidades, "ig_demo": demo}
 
 
 def _jsonavel(d: dict) -> dict:

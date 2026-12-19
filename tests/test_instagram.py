@@ -251,3 +251,21 @@ def test_republicar_copia_uma_vez_para_bh(banco, monkeypatch):
     with pytest.raises(ig.RespostaRecusada):
         ig.republicar("p1", "bh", "de novo", http=http, http_post=post, espera=0)
     assert [x["origem_id"] for x in ig.republicados("bh")] == ["p1"]
+
+
+def test_painel_entrega_as_tabelas_com_as_colunas_do_windsor(banco):
+    ig.coletar(MetaFalso())
+    import psycopg
+    with psycopg.connect(banco, autocommit=True) as con:
+        con.execute("""INSERT INTO ig_dia (conta, dia, metricas) VALUES ('contagem', current_date - 1,
+                       '{"reach": 90, "views": 200, "total_interactions": 9, "profile_links_taps": 1, "novos_seguidores": 2}')
+                       ON CONFLICT (conta, dia) DO UPDATE SET metricas = EXCLUDED.metricas""")
+        con.execute("""UPDATE ig_publico SET dados = dados || '{"age,gender": {"25-34|F": 10, "35-44|M": 3}}'""")
+    p = ig.painel()
+    assert set(p) >= {"ig_daily", "ig_profile", "ig_posts", "ig_city", "ig_demo"}
+    d = next(r for r in p["ig_daily"] if r["reach"] == 90)
+    assert d["account_name"] == "Maria Brasileira Contagem" and d["follower_count_1d"] == 2
+    assert p["ig_profile"][0]["account_name"] == "Maria Brasileira Contagem"
+    assert {"F.25-34", "M.35-44"} <= {r["audience_gender_age_name"] for r in p["ig_demo"]}
+    assert p["ig_city"][0]["city"] == "Contagem, Minas Gerais"
+    assert all("Centro-Sul" in r["account_name"] or "Contagem" in r["account_name"] for r in p["ig_posts"])

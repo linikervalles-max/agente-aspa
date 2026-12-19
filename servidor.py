@@ -1447,6 +1447,15 @@ def _checar_painel_ou_bearer(request: Request) -> None:
     _checar_painel(request)
 
 
+@app.get("/instagram/painel")
+def instagram_painel(request: Request, dias: int = 60) -> dict:
+    """As 5 tabelas do Instagram do painel de inteligencia (mesmas colunas do Windsor). Para a rotina da manha."""
+    _checar_painel_ou_bearer(request)
+    if not instagram.ligado():
+        raise HTTPException(status_code=503, detail="instagram desligado")
+    return instagram.painel(dias=max(1, min(dias, 400)))
+
+
 @app.get("/instagram/dados")
 def instagram_dados(request: Request, dias: int = 30, conta: str = "", atualizar: str = "") -> dict:
     """JSON para as rotinas (posts, comentarios com respostas, metricas por dia, publico). ?atualizar=1 coleta antes."""
