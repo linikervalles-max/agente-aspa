@@ -434,6 +434,7 @@ def test_teste_de_um_dia_pela_fila(pg_url):
 
 def test_sem_rotinas_automaticas_por_padrao(monkeypatch):
     monkeypatch.delenv("CONEXAO_ROTINAS", raising=False)
+    monkeypatch.setenv("CONEXAO_SEMANAL", "0")  # a semanal de sabado tem teste proprio
     aberturas = []
     r = Rotina(BancoFalso(), lambda: aberturas.append(1) or (ApiFalsa(), lambda: None))
     r.passo()
