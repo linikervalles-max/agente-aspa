@@ -1518,6 +1518,33 @@ async def instagram_republicar(request: Request) -> dict:
         raise HTTPException(status_code=502, detail=f"Meta recusou: {e}")
 
 
+@app.post("/instagram/publicar")
+async def instagram_publicar(request: Request) -> dict:
+    """Publica um post novo da agenda. Senha do painel (Bearer). JSON:
+    {"chave": "2026-12-20-natal", "conta": "contagem", "legenda": "...", "midias": [{"tipo": "image/jpeg", "base64": "..."}]}"""
+    _checar_painel_ou_bearer(request)
+    if not instagram.ligado():
+        raise HTTPException(status_code=503, detail="instagram desligado")
+    try:
+        corpo = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="corpo JSON invalido")
+    try:
+        return await asyncio.to_thread(instagram.publicar_novo, str(corpo.get("chave") or ""),
+                                       str(corpo.get("conta") or ""), str(corpo.get("legenda") or ""),
+                                       list(corpo.get("midias") or []), base_url=_url_publica(request))
+    except instagram.RespostaRecusada as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except instagram.ErroMeta as e:
+        raise HTTPException(status_code=502, detail=f"Meta recusou: {e}")
+
+
+@app.get("/instagram/agendados")
+def instagram_agendados(request: Request) -> dict:
+    _checar_painel_ou_bearer(request)
+    return {"agendados": instagram.agendados()}
+
+
 @app.get("/ig-midia/{chave}")
 def ig_midia(chave: str):
     """Copia temporaria (1 h) de uma midia que o Meta vai baixar para publicar no outro Instagram."""

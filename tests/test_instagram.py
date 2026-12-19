@@ -109,7 +109,7 @@ def banco(monkeypatch):
         pytest.skip("defina IG_PG_URL para testar com Postgres")
     import psycopg
     with psycopg.connect(url, autocommit=True) as con:
-        for t in ("ig_tokens", "ig_posts", "ig_comentarios", "ig_dia", "ig_publico", "ig_respostas", "ig_republicados"):
+        for t in ("ig_tokens", "ig_posts", "ig_comentarios", "ig_dia", "ig_publico", "ig_respostas", "ig_republicados", "ig_agendados"):
             con.execute(f"DROP TABLE IF EXISTS {t}")
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("IG_TOKEN_CONTAGEM", "token-da-variavel")
@@ -269,3 +269,33 @@ def test_painel_entrega_as_tabelas_com_as_colunas_do_windsor(banco):
     assert {"F.25-34", "M.35-44"} <= {r["audience_gender_age_name"] for r in p["ig_demo"]}
     assert p["ig_city"][0]["city"] == "Contagem, Minas Gerais"
     assert all("Centro-Sul" in r["account_name"] or "Contagem" in r["account_name"] for r in p["ig_posts"])
+
+
+def test_publicar_novo_da_agenda_uma_vez_e_carrossel(banco):
+    import base64
+    ig.coletar(MetaFalso())
+    posts = []
+
+    def http(url, params):
+        if "status_code" in params.get("fields", ""):
+            return {"status_code": "FINISHED"}
+        if "permalink" == params.get("fields"):
+            return {"permalink": "https://www.instagram.com/p/agenda/"}
+        return MetaFalso()(url, params)
+
+    def post(url, params):
+        posts.append((url, dict(params)))
+        return {"id": f"c{len(posts)}"} if url.endswith("/media") else {"id": "pub1"}
+
+    img = {"tipo": "image/jpeg", "base64": base64.b64encode(b"\xff\xd8jpeg").decode()}
+    r = ig.publicar_novo("2026-12-20-natal", "contagem", "Feliz Natal", [img, img], http=http, http_post=post,
+                         espera=0, base_url="https://srv")
+    assert r["novo_id"] == "pub1" and r["link"].endswith("/agenda/")
+    assert posts[0][1]["image_url"].startswith("https://srv/ig-midia/") and posts[0][1]["is_carousel_item"] == "true"
+    assert posts[2][1]["media_type"] == "CAROUSEL" and posts[2][1]["caption"] == "Feliz Natal"
+    with pytest.raises(ig.RespostaRecusada):
+        ig.publicar_novo("2026-12-20-natal", "contagem", "de novo", [img], http=http, http_post=post, espera=0,
+                         base_url="https://srv")
+    with pytest.raises(ig.RespostaRecusada):
+        ig.publicar_novo("x", "contagem", "png", [{"tipo": "image/png", "base64": "AA=="}], base_url="https://srv")
+    assert [a["chave"] for a in ig.agendados()] == ["2026-12-20-natal"]

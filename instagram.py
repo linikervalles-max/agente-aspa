@@ -339,6 +339,8 @@ CREATE TABLE IF NOT EXISTS ig_respostas (comentario_id TEXT PRIMARY KEY, conta T
     mensagem TEXT NOT NULL, em TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS ig_republicados (origem_id TEXT NOT NULL, destino TEXT NOT NULL, novo_id TEXT,
     link TEXT, legenda TEXT, em TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (origem_id, destino));
+CREATE TABLE IF NOT EXISTS ig_agendados (chave TEXT NOT NULL, conta TEXT NOT NULL, novo_id TEXT, link TEXT,
+    legenda TEXT, em TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (chave, conta));
 CREATE INDEX IF NOT EXISTS ig_comentarios_criado ON ig_comentarios (conta, criado_em);
 CREATE INDEX IF NOT EXISTS ig_posts_publicado ON ig_posts (conta, publicado_em);
 """
@@ -735,6 +737,87 @@ def republicar(origem_id: str, destino: str, legenda: str, origem_conta: str = "
         con.commit()
     log.info("instagram: post %s de %s publicado em %s (%s)", origem_id, origem_conta, destino, novo_id)
     return {"ok": True, "origem_id": origem_id, "destino": destino, "novo_id": novo_id, "link": link}
+
+
+TIPOS_MIDIA = {"image/jpeg": "IMAGE", "video/mp4": "VIDEO"}
+
+
+def guardar_bytes(conteudo: bytes, tipo: str, base_url: str) -> str:
+    import secrets
+    agora = time.time()
+    for k in [k for k, v in MIDIA_TEMP.items() if v[2] < agora]:
+        MIDIA_TEMP.pop(k, None)
+    chave = secrets.token_urlsafe(16) + (".mp4" if tipo == "video/mp4" else ".jpg")
+    MIDIA_TEMP[chave] = (conteudo, tipo, agora + 3600)
+    return f"{base_url.rstrip('/')}/ig-midia/{chave}"
+
+
+def publicar_novo(chave: str, conta: str, legenda: str, midias: list[dict], http: Http | None = None,
+                  http_post: Http | None = None, espera: float = 5, base_url: str = "") -> dict:
+    """Publica um post NOVO (da agenda de Dé) a partir de imagens/videos enviados em base64.
+    midias = [{"tipo": "image/jpeg"|"video/mp4", "base64": "..."}]; 2 a 10 viram carrossel.
+    'chave' (ex.: "2026-12-20-natal") garante uma publicacao so por conta (tabela ig_agendados)."""
+    import base64
+    chave, legenda = (chave or "").strip()[:120], (legenda or "").strip()
+    if conta not in CONTAS:
+        raise RespostaRecusada("conta invalida (contagem ou bh)")
+    if not chave:
+        raise RespostaRecusada("falta a chave do post da agenda")
+    if len(legenda) > 2200:
+        raise RespostaRecusada("legenda com mais de 2200 caracteres")
+    if not 1 <= len(midias or []) <= 10:
+        raise RespostaRecusada("mande de 1 a 10 midias")
+    arquivos = []
+    for m in midias:
+        tipo = str(m.get("tipo") or "").lower()
+        if tipo not in TIPOS_MIDIA:
+            raise RespostaRecusada("so image/jpeg ou video/mp4 (converta PNG/HEIC para JPEG antes)")
+        try:
+            arquivos.append((base64.b64decode(m.get("base64") or "", validate=True), tipo))
+        except ValueError:
+            raise RespostaRecusada("base64 invalido")
+        if not arquivos[-1][0]:
+            raise RespostaRecusada("midia vazia")
+    with _con() as con:
+        _garantir(con)
+        cur = con.cursor()
+        cur.execute("INSERT INTO ig_agendados (chave, conta, legenda) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                    (chave, conta, legenda))
+        if cur.rowcount == 0:
+            raise RespostaRecusada("esse post da agenda ja foi publicado nessa conta")
+        con.commit()
+        try:
+            urls = [(guardar_bytes(b, t, base_url), TIPOS_MIDIA[t]) for b, t in arquivos]
+            if len(urls) > 1:
+                origem = {"media_type": "CAROUSEL_ALBUM",
+                          "children": {"data": [{"media_type": mt, "media_url": u} for u, mt in urls]}}
+            else:
+                origem = {"media_type": urls[0][1], "media_url": urls[0][0]}
+            cli = Cliente(token_da_conta(con, conta), http, conta)
+            novo_id = cli.publicar_copia(origem, legenda, http_post, espera)
+            link = ""
+            try:
+                link = cli.get(novo_id, fields="permalink").get("permalink") or ""
+            except ErroMeta:
+                pass
+        except Exception:
+            con.execute("DELETE FROM ig_agendados WHERE chave = %s AND conta = %s", (chave, conta))
+            con.commit()
+            raise
+        con.execute("UPDATE ig_agendados SET novo_id = %s, link = %s WHERE chave = %s AND conta = %s",
+                    (novo_id, link, chave, conta))
+        con.commit()
+    log.info("instagram %s: post da agenda %s publicado (%s)", conta, chave, novo_id)
+    return {"ok": True, "chave": chave, "conta": conta, "novo_id": novo_id, "link": link}
+
+
+def agendados() -> list[dict]:
+    with _con() as con:
+        _garantir(con)
+        cur = con.cursor()
+        cur.execute("SELECT chave, conta, novo_id, link, em FROM ig_agendados ORDER BY em DESC")
+        nomes = [d.name for d in cur.description]
+        return [_jsonavel(dict(zip(nomes, r))) for r in cur.fetchall()]
 
 
 def republicados(destino: str = "bh") -> list[dict]:
