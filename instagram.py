@@ -424,7 +424,14 @@ def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | N
 
     # metricas do dia de ontem e de hoje (parcial); seguidores dos ultimos 30 dias
     novos = cli.seguidores_por_dia()
-    for d in (agora - timedelta(days=1), agora):
+    # ontem e hoje sempre; mais os ultimos 30 dias que ainda nao tem alcance (ex.: antes da permissao
+    # de estatisticas), no maximo 10 por coleta para nao pesar
+    faltando = [r[0] for r in con.execute(
+        """SELECT d::date FROM generate_series(current_date - 30, current_date - 2, interval '1 day') d
+           WHERE NOT EXISTS (SELECT 1 FROM ig_dia x WHERE x.conta = %s AND x.dia = d::date AND x.metricas ? 'reach')
+           ORDER BY d DESC LIMIT 10""", (conta,)).fetchall()]
+    dias = [agora - timedelta(days=1), agora] + [datetime(f.year, f.month, f.day, 12, tzinfo=BR) for f in faltando]
+    for d in dias:
         m = cli.metricas_dia(d)
         dia = d.date().isoformat()
         m["seguidores_total"] = perfil.get("followers_count") if d is agora else None
@@ -437,7 +444,8 @@ def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | N
                     (conta, dia, json.dumps({"novos_seguidores": n})))
 
     mes = agora.strftime("%Y-%m")
-    if not con.execute("SELECT 1 FROM ig_publico WHERE conta = %s AND mes = %s AND atualizado_em > now() - interval '1 day'",
+    if not con.execute("SELECT 1 FROM ig_publico WHERE conta = %s AND mes = %s AND atualizado_em > now() - interval '1 day' "
+                       "AND NOT dados ? '_erros'",
                        (conta, mes)).fetchone():
         pub = cli.publico()
         con.execute("""INSERT INTO ig_publico (conta, mes, dados) VALUES (%s, %s, %s)
@@ -449,7 +457,8 @@ def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | N
 def _gravar_dia(con, conta: str, dia: str, m: dict) -> None:
     m = {k: v for k, v in m.items() if v is not None}
     con.execute("""INSERT INTO ig_dia (conta, dia, metricas) VALUES (%s, %s, %s)
-                   ON CONFLICT (conta, dia) DO UPDATE SET metricas = ig_dia.metricas || EXCLUDED.metricas, atualizado_em = now()""",
+                   ON CONFLICT (conta, dia) DO UPDATE SET metricas = (ig_dia.metricas - '_erros') || EXCLUDED.metricas,
+                   atualizado_em = now()""",
                 (conta, dia, json.dumps(m, ensure_ascii=False)))
 
 
