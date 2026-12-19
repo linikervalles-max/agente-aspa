@@ -263,9 +263,33 @@ def _hash(t: str) -> str:
     return hashlib.sha256(t.encode()).hexdigest()[:16]
 
 
+def limpar_token(t: str) -> str:
+    """Tira o que costuma vir junto ao copiar no celular: espacos, quebras, aspas, 'Bearer'."""
+    t = "".join((t or "").split()).strip("\"'`“”‘’")
+    return t[6:] if t.lower().startswith("bearer") else t
+
+
+def formato_token(conta: str) -> str:
+    """Descricao segura do token da variavel (nunca o token): tamanho, comeco e problemas."""
+    bruto = os.environ.get(CONTAS[conta], "")
+    if not bruto.strip():
+        return "variável vazia"
+    t = limpar_token(bruto)
+    obs = []
+    if t != bruto:
+        obs.append("tinha espaço/aspas/quebra (limpo automaticamente)")
+    if t.startswith("EAA"):
+        obs.append("é token do LOGIN DO FACEBOOK (começa com EAA); precisa ser o do login do Instagram (começa com IG)")
+    elif not t.startswith("IG"):
+        obs.append("não começa com IG")
+    if len(t) < 100:
+        obs.append("curto demais: parece cortado")
+    return f"{len(t)} caracteres, começa com {t[:4]}…" + (f" ({'; '.join(obs)})" if obs else "")
+
+
 def token_da_conta(con, conta: str) -> str:
     """Token renovado do banco; se a variavel mudou (token novo colado pela De), vale a variavel."""
-    da_var = os.environ.get(CONTAS[conta], "").strip()
+    da_var = limpar_token(os.environ.get(CONTAS[conta], ""))
     linha = con.execute("SELECT token, origem FROM ig_tokens WHERE conta = %s", (conta,)).fetchone()
     if linha and linha[1] == _hash(da_var):
         return linha[0]
@@ -392,7 +416,7 @@ def coletar(http: Http | None = None) -> dict:
                 except ErroMeta as e:
                     con.rollback()
                     r = {"conta": conta, "ok": False, "erro": e.mensagem, "token_invalido": e.token_invalido}
-                    log.warning("instagram %s: %s", conta, e)
+                    log.warning("instagram %s: %s | token: %s", conta, e, formato_token(conta))
                 except Exception as e:  # noqa: BLE001
                     con.rollback()
                     r = {"conta": conta, "ok": False, "erro": type(e).__name__}
@@ -459,7 +483,7 @@ def resumo_status() -> tuple[str, str, str]:
             if str(r.get("token", "")).startswith("falhou"):
                 cor = "atencao"
         else:
-            partes.append(f"{NOME_CONTA[c]}: erro ({r.get('erro', 'ainda não coletou')})")
+            partes.append(f"{NOME_CONTA[c]}: erro ({r.get('erro', 'ainda não coletou')}) · token na variável: {formato_token(c)}")
             cor = "erro"
             if r.get("token_invalido"):
                 faz = "Token vencido ou recusado: gerar um novo no app do Meta (Instagram > Configuração da API) e colar na variável."

@@ -158,3 +158,12 @@ def test_token_vencido_aparece_no_status(banco):
     ig.coletar(MetaFalso(recusar_token=True))
     cor, sit, faz = ig.resumo_status()
     assert cor == "erro" and "gerar um novo" in faz
+
+
+def test_formato_e_limpeza_do_token(monkeypatch):
+    assert ig.limpar_token(' "IGAAxyz\n" ') == "IGAAxyz"
+    monkeypatch.setenv("IG_TOKEN_CONTAGEM", "EAAB" + "x" * 200)
+    assert "LOGIN DO FACEBOOK" in ig.formato_token("contagem")
+    monkeypatch.setenv("IG_TOKEN_CONTAGEM", " IGAA123 ")
+    f = ig.formato_token("contagem")
+    assert "cortado" in f and "limpo" in f and "123" not in f
