@@ -430,6 +430,25 @@ def _dt(iso: str | None) -> datetime | None:
         return None
 
 
+def _logar_pendentes(con, conta: str) -> None:
+    """Deixa no log os comentarios de 1o nivel ainda sem resposta nossa (30 dias), para conferir
+    pelos logs do Railway sem abrir o painel. Comentario e publico; nada de token."""
+    try:
+        cur = con.cursor()
+        cur.execute("""SELECT id, post_id, usuario, texto, criado_em FROM ig_comentarios
+            WHERE conta = %s AND pai_id IS NULL AND NOT COALESCE(nosso, false)
+              AND NOT COALESCE(respondido, false) AND criado_em > now() - interval '30 days'
+            ORDER BY criado_em""", (conta,))
+        linhas = cur.fetchall()
+        log.info("instagram %s: %d comentario(s) sem resposta", conta, len(linhas))
+        for i, post, usuario, texto, criado in linhas:
+            log.info("instagram %s pendente: id=%s post=%s em=%s @%s: %s", conta, i, post,
+                     criado.isoformat() if criado else "", usuario, (texto or "")[:200].replace("\n", " "))
+    except Exception:  # noqa: BLE001
+        con.rollback()
+        log.exception("instagram %s: falha ao listar pendentes", conta)
+
+
 def coletar(http: Http | None = None) -> dict:
     """Coleta todas as contas configuradas (uma falha nao derruba a outra)."""
     with _trava:
@@ -454,6 +473,8 @@ def coletar(http: Http | None = None) -> dict:
                 r["em"] = time.time()
                 ESTADO["contas"][conta] = r
                 con.commit()
+                if r.get("ok"):
+                    _logar_pendentes(con, conta)
         ESTADO["ultima_coleta"] = time.time()
     finally:
         ESTADO["rodando"] = False
