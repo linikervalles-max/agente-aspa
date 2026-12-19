@@ -1545,6 +1545,42 @@ def instagram_agendados(request: Request) -> dict:
     return {"agendados": instagram.agendados()}
 
 
+@app.post("/instagram/agenda")
+async def instagram_agenda_guardar(request: Request) -> dict:
+    """Guarda um post na agenda. JSON {chave, conta, dia: AAAA-MM-DD, legenda, titulo, midias[{tipo, base64}]}."""
+    _checar_painel_ou_bearer(request)
+    try:
+        c = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="corpo JSON invalido")
+    try:
+        return await asyncio.to_thread(instagram.agenda_guardar, str(c.get("chave") or ""), str(c.get("conta") or ""),
+                                       str(c.get("dia") or ""), str(c.get("legenda") or ""),
+                                       list(c.get("midias") or []), str(c.get("titulo") or ""))
+    except instagram.RespostaRecusada as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@app.get("/instagram/agenda")
+def instagram_agenda(request: Request) -> dict:
+    _checar_painel_ou_bearer(request)
+    return {"agenda": instagram.agenda_listar()}
+
+
+@app.post("/instagram/agenda/executar")
+async def instagram_agenda_executar(request: Request) -> dict:
+    """Publica o post do dia (1 por chamada). A rotina diaria chama isto."""
+    _checar_painel_ou_bearer(request)
+    if not instagram.ligado():
+        raise HTTPException(status_code=503, detail="instagram desligado")
+    try:
+        return await asyncio.to_thread(instagram.agenda_executar, "", _url_publica(request))
+    except instagram.RespostaRecusada as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except instagram.ErroMeta as e:
+        raise HTTPException(status_code=502, detail=f"Meta recusou: {e}")
+
+
 @app.get("/ig-midia/{chave}")
 def ig_midia(chave: str):
     """Copia temporaria (1 h) de uma midia que o Meta vai baixar para publicar no outro Instagram."""

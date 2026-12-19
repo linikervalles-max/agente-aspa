@@ -110,7 +110,7 @@ def banco(monkeypatch):
         pytest.skip("defina IG_PG_URL para testar com Postgres")
     import psycopg
     with psycopg.connect(url, autocommit=True) as con:
-        for t in ("ig_tokens", "ig_posts", "ig_comentarios", "ig_dia", "ig_publico", "ig_respostas", "ig_republicados", "ig_agendados"):
+        for t in ("ig_tokens", "ig_posts", "ig_comentarios", "ig_dia", "ig_publico", "ig_respostas", "ig_republicados", "ig_agendados", "ig_agenda", "ig_agenda_midia"):
             con.execute(f"DROP TABLE IF EXISTS {t}")
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("IG_TOKEN_CONTAGEM", "token-da-variavel")
@@ -300,3 +300,31 @@ def test_publicar_novo_da_agenda_uma_vez_e_carrossel(banco):
     with pytest.raises(ig.RespostaRecusada):
         ig.publicar_novo("x", "contagem", "png", [{"tipo": "image/png", "base64": "AA=="}], base_url="https://srv")
     assert [a["chave"] for a in ig.agendados()] == ["2026-12-20-natal"]
+
+
+def test_agenda_publica_um_dia_nas_duas_contas_e_marca_republicado(banco):
+    import base64
+    ig.coletar(MetaFalso())
+    posts = []
+
+    def http(url, params):
+        if "status_code" in params.get("fields", ""):
+            return {"status_code": "FINISHED"}
+        if "permalink" == params.get("fields"):
+            return {"permalink": "https://www.instagram.com/p/ag/"}
+        return MetaFalso()(url, params)
+
+    def post(url, params):
+        posts.append((url, dict(params)))
+        return {"id": f"pub{len(posts)}"}
+
+    img = {"tipo": "image/jpeg", "base64": base64.b64encode(b"\xff\xd8jpeg").decode()}
+    for conta in ("contagem", "bh"):
+        ig.agenda_guardar("p1", conta, "2026-12-19", "Legenda 1", [img])
+        ig.agenda_guardar("p2", conta, "2026-12-20", "Legenda 2", [img])
+    assert len(ig.agenda_listar()) == 4
+    r = ig.agenda_executar("2026-12-19", http=http, http_post=post, espera=0, base_url="https://srv")
+    assert r["ok"] and set(r["resultados"]) == {"contagem", "bh"} and r["chave"] == "p1"
+    assert ig.agenda_executar("2026-12-19", http=http, http_post=post, espera=0)["publicado"] is False
+    assert ig.agenda_executar("2026-12-20", http=http, http_post=post, espera=0, base_url="https://srv")["chave"] == "p2"
+    assert len(ig.republicados("bh")) == 2
