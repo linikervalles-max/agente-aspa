@@ -148,11 +148,12 @@ class Cliente:
 
     def _esperar_container(self, cid: str, espera: float, tentativas: int = 40) -> None:
         for _ in range(tentativas):
-            st = self.get(cid, fields="status_code").get("status_code")
+            corpo = self.get(cid, fields="status_code,status")
+            st = corpo.get("status_code")
             if st in (None, "FINISHED", "PUBLISHED"):
                 return
             if st in ("ERROR", "EXPIRED"):
-                raise ErroMeta(400, {"error": {"message": f"Meta nao processou a midia ({st})"}})
+                raise ErroMeta(400, {"error": {"message": f"Meta nao processou a midia ({st}: {corpo.get('status')})"}})
             time.sleep(espera)
         raise ErroMeta(408, {"error": {"message": "Meta demorou demais para processar o video"}})
 
