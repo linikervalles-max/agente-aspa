@@ -1346,6 +1346,13 @@ class AgenteAspa:
         if ctx["_fora_expediente"]:
             partes.append(expediente.texto_para_o_modelo(ctx["_fora_expediente"]))
         try:
+            minima = expediente.data_minima(cidade=(ctx.get("area") or {}).get("cidade") or "Belo Horizonte")
+        except Exception:
+            minima = None
+        ctx["_data_minima"] = minima.isoformat() if minima else ""
+        if minima:
+            partes.append(expediente.texto_data_minima(minima))
+        try:
             evs = radar.relevantes(ctx.get("pedido") or {}) if radar.ligado() else []
         except Exception:
             log.exception("radar: falha")
@@ -1496,6 +1503,11 @@ class AgenteAspa:
         # cliente nao disse o turno: consulta manha e tarde separadas (a 2a usa o dia ja lido)
         grupos = [turnos] if turnos else [["manha"], ["tarde"]]
         prof = (pedido_ag.get("profissional") or "").strip()
+        minima = ctx.get("_data_minima") or ""
+        if minima and (pedido_ag.get("data") or "")[:10] < minima and not pedido_ag.get("proximo_livre"):
+            d = date.fromisoformat(minima)
+            return (f"Data pedida é antes da data mínima ({expediente.DIAS[d.weekday()]}, {d:%d/%m}): não consultei. "
+                    "Explique que o mais cedo é essa data e ofereça a partir dela.")
         if prof and pedido_ag.get("proximo_livre"):
             # no maximo 1 busca completa por profissional na conversa (o Conexao ja barrou o leitor por volume);
             # so volta a buscar se a anterior parou no meio (lendo/tempo)
@@ -1535,6 +1547,8 @@ class AgenteAspa:
         except ValueError:
             dia = datetime.now(BRT).date() + timedelta(days=1)
         dia = max(dia, datetime.now(BRT).date() + timedelta(days=1))
+        if ctx.get("_data_minima"):  # De 19/12: pedido no fim de semana/feriado/sexta a noite -> 2o dia util
+            dia = max(dia, date.fromisoformat(ctx["_data_minima"]))
         cidade = (ctx.get("area") or {}).get("cidade") or (ctx.get("pedido") or {}).get("cidade") or "Belo Horizonte"
         max_dias = int(os.environ.get("AGENTE_BUSCA_DIAS", "5"))
         limite = time.monotonic() + float(os.environ.get("AGENTE_BUSCA_LIMITE_S", "18"))

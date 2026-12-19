@@ -138,3 +138,17 @@ def test_radar_cliente_pergunta_greve():
     ev = [{"tipo": "greve", "cidades": ["belo horizonte"], "de": "2026-12-16", "ate": "2026-12-16", "titulo": "Rodoviários anunciam greve"}]
     sim = radar.texto_consulta("Belo Horizonte", hoje=date(2026, 12, 15), eventos=ev, em=time.time())
     assert "greve de transporte 16/12" in sim
+
+
+def test_data_minima_fim_de_semana_e_sexta_a_noite():
+    from datetime import datetime, date
+    import expediente
+    BRT = expediente.BRT
+    sem = lambda *a, **k: []  # sem feriados extras
+    # sabado 19/12/2026 -> terca 22/12
+    assert expediente.data_minima(datetime(2026, 12, 19, 13, tzinfo=BRT), buscar=sem) == date(2026, 12, 22)
+    # sexta 18/12 19h -> terca 22/12; sexta 10h -> nada
+    assert expediente.data_minima(datetime(2026, 12, 18, 19, tzinfo=BRT), buscar=sem) == date(2026, 12, 22)
+    assert expediente.data_minima(datetime(2026, 12, 18, 10, tzinfo=BRT), buscar=sem) is None
+    # quarta 16/12 20h (dia util depois do expediente, nao e sexta) -> nada
+    assert expediente.data_minima(datetime(2026, 12, 16, 20, tzinfo=BRT), buscar=sem) is None

@@ -67,3 +67,29 @@ def texto_para_o_modelo(prox: datetime | None, agora: datetime | None = None) ->
 def aviso(prox: datetime, agora: datetime | None = None) -> str:
     return (f"Como estamos fora do horário comercial, nossa equipe de relacionamento com o cliente avalia e se posiciona "
             f"aqui neste mesmo chat {quando(prox, agora)}.")
+
+
+def data_minima(agora: datetime | None = None, cidade: str = "Belo Horizonte", buscar=None) -> date | None:
+    """De 19/12: pedido feito no fim de semana, em feriado ou na sexta depois do expediente -> a data mais
+    proxima que a Mari sugere e o 2o dia util seguinte (ex.: sabado -> terca). Fora desses casos, None."""
+    agora = (agora or datetime.now(BRT)).astimezone(BRT)
+    hoje = agora.date()
+    _, fim = _horas()
+    sexta_tarde = hoje.weekday() == 4 and agora.hour >= fim and dia_util(hoje, cidade, buscar)
+    if dia_util(hoje, cidade, buscar) and not sexta_tarde:
+        return None
+    d, uteis = hoje, 0
+    while uteis < 2:
+        d += timedelta(days=1)
+        if dia_util(d, cidade, buscar):
+            uteis += 1
+    return d
+
+
+def texto_data_minima(d: date | None) -> str:
+    if not d:
+        return ""
+    return (f"PEDIDO FEITO FORA DO EXPEDIENTE (fim de semana, feriado ou sexta depois das {_horas()[1]}h): a data mais próxima "
+            f"que você pode sugerir ou consultar é {DIAS[d.weekday()]}, {d:%d/%m}. Se o cliente pedir um dia antes disso, "
+            "explique em poucas palavras que o mais cedo que conseguimos é essa data e ofereça a partir dela (se tiver vaga). "
+            "Nunca sugira nem consulte data anterior.")
