@@ -6,7 +6,7 @@ Le, das contas da Maria Brasileira, so o que as rotinas usam:
 - metricas da conta por dia (alcance, visualizacoes, seguidores) e o publico (cidade, idade, genero).
 
 Tudo fica no Postgres (tabelas ig_*), entao o historico passa dos 30 dias do Windsor Trial.
-Unica escrita: responder() publica UMA resposta a um comentario de 1o nivel (POST /instagram/responder,
+Escritas: republicar() copia um post de Contagem para BH (uma vez por post); responder() publica UMA resposta a um comentario de 1o nivel (POST /instagram/responder,
 com senha), com trava contra resposta dupla (tabela ig_respostas). Nada mais publica ou apaga.
 
 Variaveis (Railway):
@@ -136,6 +136,49 @@ class Cliente:
         url = f"{self.base}/{versao()}/{comment_id}/replies"
         corpo = (http_post or _http_post_padrao)(url, {"message": mensagem, "access_token": self.token})
         return str((corpo or {}).get("id") or "")
+
+    def _post(self, caminho: str, http_post: Http | None, **params) -> Any:
+        caminho = self.eu + caminho[2:] if caminho.startswith("me/") else caminho
+        params["access_token"] = self.token
+        return (http_post or _http_post_padrao)(f"{self.base}/{versao()}/{caminho}", params)
+
+    def midia_para_copiar(self, post_id: str) -> dict:
+        return self.get(post_id, fields="id,media_type,media_product_type,media_url,thumbnail_url,caption,permalink,"
+                                         "children{media_type,media_url}")
+
+    def _esperar_container(self, cid: str, espera: float, tentativas: int = 40) -> None:
+        for _ in range(tentativas):
+            st = self.get(cid, fields="status_code").get("status_code")
+            if st in (None, "FINISHED", "PUBLISHED"):
+                return
+            if st in ("ERROR", "EXPIRED"):
+                raise ErroMeta(400, {"error": {"message": f"Meta nao processou a midia ({st})"}})
+            time.sleep(espera)
+        raise ErroMeta(408, {"error": {"message": "Meta demorou demais para processar o video"}})
+
+    def publicar_copia(self, origem: dict, legenda: str, http_post: Http | None = None, espera: float = 5) -> str:
+        """Publica nesta conta uma copia do post 'origem' (dict de midia_para_copiar). Devolve o id novo."""
+        tipo = origem.get("media_type")
+        if tipo == "CAROUSEL_ALBUM":
+            filhos = []
+            for f in (origem.get("children") or {}).get("data") or []:
+                if f.get("media_type") == "VIDEO":
+                    c = self._post("me/media", http_post, media_type="VIDEO", video_url=f["media_url"], is_carousel_item="true")
+                else:
+                    c = self._post("me/media", http_post, image_url=f["media_url"], is_carousel_item="true")
+                self._esperar_container(c["id"], espera)
+                filhos.append(c["id"])
+            if not filhos:
+                raise ErroMeta(400, {"error": {"message": "carrossel sem itens"}})
+            cont = self._post("me/media", http_post, media_type="CAROUSEL", children=",".join(filhos[:10]), caption=legenda)
+        elif tipo == "VIDEO":
+            cont = self._post("me/media", http_post, media_type="REELS", video_url=origem["media_url"], caption=legenda,
+                              share_to_feed="true")
+        else:
+            cont = self._post("me/media", http_post, image_url=origem["media_url"], caption=legenda)
+        self._esperar_container(cont["id"], espera)
+        pub = self._post("me/media_publish", http_post, creation_id=cont["id"])
+        return str(pub.get("id") or "")
 
     def _paginas(self, caminho: str, limite: int, **params) -> list[dict]:
         out: list[dict] = []
@@ -280,6 +323,8 @@ CREATE TABLE IF NOT EXISTS ig_publico (conta TEXT NOT NULL, mes TEXT NOT NULL, d
     atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (conta, mes));
 CREATE TABLE IF NOT EXISTS ig_respostas (comentario_id TEXT PRIMARY KEY, conta TEXT NOT NULL, resposta_id TEXT,
     mensagem TEXT NOT NULL, em TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ig_republicados (origem_id TEXT NOT NULL, destino TEXT NOT NULL, novo_id TEXT,
+    link TEXT, legenda TEXT, em TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (origem_id, destino));
 CREATE INDEX IF NOT EXISTS ig_comentarios_criado ON ig_comentarios (conta, criado_em);
 CREATE INDEX IF NOT EXISTS ig_posts_publicado ON ig_posts (conta, publicado_em);
 """
@@ -599,6 +644,56 @@ def responder(conta: str, comentario_id: str, mensagem: str, http: Http | None =
         con.commit()
     log.info("instagram %s: respondido comentario %s (resposta %s)", conta, comentario_id, resposta_id)
     return {"ok": True, "conta": conta, "comentario_id": comentario_id, "resposta_id": resposta_id}
+
+
+def republicar(origem_id: str, destino: str, legenda: str, origem_conta: str = "contagem",
+               http: Http | None = None, http_post: Http | None = None, espera: float = 5) -> dict:
+    """Copia um post de uma conta (padrao Contagem) para outra (ex.: BH), com legenda propria.
+    Uma vez so por post e destino (tabela ig_republicados)."""
+    legenda = (legenda or "").strip()
+    if destino not in CONTAS or origem_conta not in CONTAS or destino == origem_conta:
+        raise RespostaRecusada("conta de origem/destino invalida")
+    if len(legenda) > 2200:
+        raise RespostaRecusada("legenda com mais de 2200 caracteres")
+    with _con() as con:
+        _garantir(con)
+        cur = con.cursor()
+        cur.execute("SELECT 1 FROM ig_posts WHERE id = %s AND conta = %s", (origem_id, origem_conta))
+        if not cur.fetchone():
+            raise RespostaRecusada("post de origem nao encontrado (rode a coleta antes)")
+        cur.execute("INSERT INTO ig_republicados (origem_id, destino, legenda) VALUES (%s, %s, %s) "
+                    "ON CONFLICT DO NOTHING", (origem_id, destino, legenda))
+        if cur.rowcount == 0:
+            raise RespostaRecusada("esse post ja foi publicado nessa conta")
+        con.commit()
+        try:
+            src = Cliente(token_da_conta(con, origem_conta), http, origem_conta)
+            dst = Cliente(token_da_conta(con, destino), http, destino)
+            novo_id = dst.publicar_copia(src.midia_para_copiar(origem_id), legenda, http_post, espera)
+            link = ""
+            try:
+                link = dst.get(novo_id, fields="permalink").get("permalink") or ""
+            except ErroMeta:
+                pass
+        except Exception:
+            con.execute("DELETE FROM ig_republicados WHERE origem_id = %s AND destino = %s", (origem_id, destino))
+            con.commit()
+            raise
+        con.execute("UPDATE ig_republicados SET novo_id = %s, link = %s WHERE origem_id = %s AND destino = %s",
+                    (novo_id, link, origem_id, destino))
+        con.commit()
+    log.info("instagram: post %s de %s publicado em %s (%s)", origem_id, origem_conta, destino, novo_id)
+    return {"ok": True, "origem_id": origem_id, "destino": destino, "novo_id": novo_id, "link": link}
+
+
+def republicados(destino: str = "bh") -> list[dict]:
+    with _con() as con:
+        _garantir(con)
+        cur = con.cursor()
+        cur.execute("SELECT origem_id, destino, novo_id, link, em FROM ig_republicados WHERE destino = %s ORDER BY em DESC",
+                    (destino,))
+        nomes = [d.name for d in cur.description]
+        return [_jsonavel(dict(zip(nomes, r))) for r in cur.fetchall()]
 
 
 def pendentes(atualizar: bool = False, dias: int = 30) -> dict:

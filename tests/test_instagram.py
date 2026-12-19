@@ -109,7 +109,7 @@ def banco(monkeypatch):
         pytest.skip("defina IG_PG_URL para testar com Postgres")
     import psycopg
     with psycopg.connect(url, autocommit=True) as con:
-        for t in ("ig_tokens", "ig_posts", "ig_comentarios", "ig_dia", "ig_publico", "ig_respostas"):
+        for t in ("ig_tokens", "ig_posts", "ig_comentarios", "ig_dia", "ig_publico", "ig_respostas", "ig_republicados"):
             con.execute(f"DROP TABLE IF EXISTS {t}")
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("IG_TOKEN_CONTAGEM", "token-da-variavel")
@@ -224,3 +224,30 @@ def test_responder_libera_de_novo_se_o_meta_recusar(banco):
     with pytest.raises(ig.ErroMeta):
         ig.responder("contagem", "c2", "oi", http_post=falha)
     assert ig.pendentes()["total"] == 1
+
+
+def test_republicar_copia_uma_vez_para_bh(banco, monkeypatch):
+    monkeypatch.setenv("IG_TOKEN_BH", "token-bh")
+    ig.coletar(MetaFalso())
+    posts = []
+
+    def http(url, params):
+        if url.endswith("/p1") and "children" in params.get("fields", ""):
+            return {"id": "p1", "media_type": "IMAGE", "media_url": "https://cdn/x.jpg"}
+        if "status_code" in params.get("fields", ""):
+            return {"status_code": "FINISHED"}
+        if "permalink" == params.get("fields"):
+            return {"permalink": "https://www.instagram.com/p/novo/"}
+        return MetaFalso()(url, params)
+
+    def post(url, params):
+        posts.append((url, dict(params)))
+        return {"id": "cont1"} if url.endswith("/media") else {"id": "novo1"}
+
+    r = ig.republicar("p1", "bh", "Legenda BH", http=http, http_post=post, espera=0)
+    assert r["novo_id"] == "novo1" and r["link"].endswith("/novo/")
+    assert posts[0][1]["image_url"] == "https://cdn/x.jpg" and posts[0][1]["caption"] == "Legenda BH"
+    assert posts[1][0].endswith("/media_publish")
+    with pytest.raises(ig.RespostaRecusada):
+        ig.republicar("p1", "bh", "de novo", http=http, http_post=post, espera=0)
+    assert [x["origem_id"] for x in ig.republicados("bh")] == ["p1"]

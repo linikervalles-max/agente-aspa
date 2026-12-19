@@ -15,6 +15,7 @@ Modos (variavel AGENTE_MODO):
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
@@ -1485,6 +1486,33 @@ async def instagram_responder(request: Request) -> dict:
         raise HTTPException(status_code=409, detail=str(e))
     except instagram.ErroMeta as e:
         raise HTTPException(status_code=502, detail=f"Meta recusou: {e}")
+
+
+@app.post("/instagram/republicar")
+async def instagram_republicar(request: Request) -> dict:
+    """Copia um post (padrao de Contagem) para outra conta. Senha do painel (Bearer). JSON:
+    {"origem_id": "...", "destino": "bh", "legenda": "...", "origem": "contagem"}"""
+    _checar_painel_ou_bearer(request)
+    if not instagram.ligado():
+        raise HTTPException(status_code=503, detail="instagram desligado")
+    try:
+        corpo = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="corpo JSON invalido")
+    try:
+        return await asyncio.to_thread(instagram.republicar, str(corpo.get("origem_id") or ""),
+                                       str(corpo.get("destino") or "bh"), str(corpo.get("legenda") or ""),
+                                       str(corpo.get("origem") or "contagem"))
+    except instagram.RespostaRecusada as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except instagram.ErroMeta as e:
+        raise HTTPException(status_code=502, detail=f"Meta recusou: {e}")
+
+
+@app.get("/instagram/republicados")
+def instagram_republicados(request: Request, destino: str = "bh") -> dict:
+    _checar_painel_ou_bearer(request)
+    return {"republicados": instagram.republicados(destino)}
 
 
 @app.post("/instagram/coletar")
