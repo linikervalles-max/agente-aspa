@@ -387,6 +387,15 @@ def _gravar_comentarios(con, comentarios: list[dict]) -> None:
               respondido = COALESCE(EXCLUDED.respondido, ig_comentarios.respondido)""", c)
 
 
+def permissoes_do_token(cli: "Cliente") -> list[str]:
+    """Permissoes concedidas ao token do login unificado (so os nomes; nada do token)."""
+    try:
+        corpo = cli.http(f"{BASE_FB}/{versao()}/me/permissions", {"access_token": cli.token})
+    except ErroMeta as e:
+        return [f"? {e.mensagem[:80]}"]
+    return sorted(p.get("permission", "") for p in (corpo.get("data") or []) if p.get("status") == "granted")
+
+
 def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | None = None,
                   dias_metricas_post: int = 30, posts_comentarios: int = 30) -> dict:
     """Uma rodada completa de uma conta. Devolve um resumo (sem token)."""
@@ -397,6 +406,8 @@ def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | N
     res["usuario"] = perfil.get("username")
     res["seguidores"] = perfil.get("followers_count")
     res["token"] = renovar_se_preciso(con, conta, cli)
+    if cli.unificado:
+        res["permissoes"] = permissoes_do_token(cli)
 
     posts = cli.posts(limite=50)
     limite_metricas = agora - timedelta(days=dias_metricas_post)
