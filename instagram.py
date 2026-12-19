@@ -58,15 +58,25 @@ _trava = threading.Lock()
 
 
 class ErroMeta(Exception):
-    def __init__(self, status: int, corpo: Any):
+    def __init__(self, status: int, corpo: Any, url: str = ""):
         err = (corpo or {}).get("error", {}) if isinstance(corpo, dict) else {}
         self.status, self.codigo = status, err.get("code")
         self.mensagem = str(err.get("message") or corpo)[:300]
-        super().__init__(f"HTTP {status} code={self.codigo}: {self.mensagem}")
+        # so o caminho da chamada (sem host, sem parametros, nunca o token), para achar quem falhou
+        self.caminho = _caminho(url)
+        onde = f" em {self.caminho}" if self.caminho else ""
+        super().__init__(f"HTTP {status} code={self.codigo}{onde}: {self.mensagem}")
 
     @property
     def token_invalido(self) -> bool:
         return self.codigo == 190 or self.status == 401
+
+
+def _caminho(url: str) -> str:
+    if not url:
+        return ""
+    from urllib.parse import urlsplit
+    return urlsplit(url).path[:120]
 
 
 def versao() -> str:
@@ -81,7 +91,7 @@ def _http_padrao(url: str, params: dict) -> Any:
     except ValueError:
         corpo = {"error": {"message": r.text[:200]}}
     if r.status_code != 200 or (isinstance(corpo, dict) and "error" in corpo):
-        raise ErroMeta(r.status_code, corpo)
+        raise ErroMeta(r.status_code, corpo, url)
     return corpo
 
 
@@ -93,7 +103,7 @@ def _http_post_padrao(url: str, params: dict) -> Any:
     except ValueError:
         corpo = {"error": {"message": r.text[:200]}}
     if r.status_code != 200 or (isinstance(corpo, dict) and "error" in corpo):
-        raise ErroMeta(r.status_code, corpo)
+        raise ErroMeta(r.status_code, corpo, url)
     return corpo
 
 
@@ -475,7 +485,12 @@ def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | N
             p["_metricas"] = cli.metricas_post(p)
         no_alcance = i < posts_comentarios or (completa and quando and quando >= limite_coment)
         if no_alcance and (p.get("comments_count") or 0) > 0:
-            comentarios += comentarios_planos(conta, p["id"], cli.comentarios(p["id"]), res["usuario"])
+            try:
+                comentarios += comentarios_planos(conta, p["id"], cli.comentarios(p["id"]), res["usuario"])
+            except ErroMeta as e:   # um post com problema nao derruba a coleta inteira
+                if e.token_invalido:
+                    raise
+                log.warning("instagram %s: comentarios do post %s falharam: %s", conta, p["id"], e)
     _gravar_posts(con, conta, posts)
     _gravar_comentarios(con, comentarios)
     if completa:
