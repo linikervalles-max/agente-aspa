@@ -445,6 +445,9 @@ def permissoes_do_token(cli: "Cliente") -> list[str]:
     return sorted(p.get("permission", "") for p in (corpo.get("data") or []) if p.get("status") == "granted")
 
 
+_VARREDURA_COMPLETA: dict[str, float] = {}
+
+
 def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | None = None,
                   dias_metricas_post: int = 30, posts_comentarios: int = 30) -> dict:
     """Uma rodada completa de uma conta. Devolve um resumo (sem token)."""
@@ -458,17 +461,25 @@ def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | N
     if cli.unificado:
         res["permissoes"] = permissoes_do_token(cli)
 
-    posts = cli.posts(limite=50)
+    # uma vez por dia (e na 1a coleta do processo) varre os posts dos ultimos 2 anos (IG_DIAS_COMENTARIOS)
+    # atras de comentarios; nas outras coletas, so os 30 posts mais novos
+    completa = time.time() - _VARREDURA_COMPLETA.get(conta, 0) > 86400
+    dias_coment = int(os.environ.get("IG_DIAS_COMENTARIOS", "730") or 730)
+    posts = cli.posts(limite=400 if completa else 50)
     limite_metricas = agora - timedelta(days=dias_metricas_post)
+    limite_coment = agora - timedelta(days=dias_coment)
     comentarios: list[dict] = []
     for i, p in enumerate(posts):
         quando = _dt(p.get("timestamp"))
         if quando and quando >= limite_metricas:
             p["_metricas"] = cli.metricas_post(p)
-        if i < posts_comentarios and (p.get("comments_count") or 0) > 0:
+        no_alcance = i < posts_comentarios or (completa and quando and quando >= limite_coment)
+        if no_alcance and (p.get("comments_count") or 0) > 0:
             comentarios += comentarios_planos(conta, p["id"], cli.comentarios(p["id"]), res["usuario"])
     _gravar_posts(con, conta, posts)
     _gravar_comentarios(con, comentarios)
+    if completa:
+        _VARREDURA_COMPLETA[conta] = time.time()
     res["posts"], res["comentarios"] = len(posts), len(comentarios)
 
     # metricas do dia de ontem e de hoje (parcial); seguidores dos ultimos 30 dias
