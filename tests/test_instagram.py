@@ -324,7 +324,11 @@ def test_agenda_publica_um_dia_nas_duas_contas_e_marca_republicado(banco):
         ig.agenda_guardar("p2", conta, "2026-12-20", "Legenda 2", [img])
     assert len(ig.agenda_listar()) == 4
     r = ig.agenda_executar("2026-12-19", http=http, http_post=post, espera=0, base_url="https://srv")
-    assert r["ok"] and set(r["resultados"]) == {"contagem", "bh"} and r["chave"] == "p1"
+    assert r["ok"] and set(r["resultados"]) == {"p1/contagem", "p1/bh"}
     assert ig.agenda_executar("2026-12-19", http=http, http_post=post, espera=0)["publicado"] is False
-    assert ig.agenda_executar("2026-12-20", http=http, http_post=post, espera=0, base_url="https://srv")["chave"] == "p2"
+    for conta in ("contagem", "bh"):
+        ig.agenda_guardar("p2-story1", conta, "2026-12-20", "", [img], formato="story")
+    r2 = ig.agenda_executar("2026-12-20", http=http, http_post=post, espera=0, base_url="https://srv")
+    assert set(r2["resultados"]) == {"p2/contagem", "p2/bh", "p2-story1/contagem", "p2-story1/bh"}
+    assert any(p[1].get("media_type") == "STORIES" and "caption" not in p[1] for p in posts)
     assert len(ig.republicados("bh")) == 2

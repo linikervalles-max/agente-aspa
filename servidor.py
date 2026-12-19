@@ -1556,7 +1556,8 @@ async def instagram_agenda_guardar(request: Request) -> dict:
     try:
         return await asyncio.to_thread(instagram.agenda_guardar, str(c.get("chave") or ""), str(c.get("conta") or ""),
                                        str(c.get("dia") or ""), str(c.get("legenda") or ""),
-                                       list(c.get("midias") or []), str(c.get("titulo") or ""))
+                                       list(c.get("midias") or []), str(c.get("titulo") or ""),
+                                       str(c.get("formato") or "feed"))
     except instagram.RespostaRecusada as e:
         raise HTTPException(status_code=409, detail=str(e))
 

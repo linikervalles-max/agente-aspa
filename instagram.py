@@ -185,6 +185,8 @@ class Cliente:
             if not filhos:
                 raise ErroMeta(400, {"error": {"message": "carrossel sem itens"}})
             cont = self._post("me/media", http_post, media_type="CAROUSEL", children=",".join(filhos[:10]), caption=legenda)
+        elif tipo == "STORY":
+            cont = self._post("me/media", http_post, media_type="STORIES", image_url=url_de(origem["media_url"]))
         elif tipo == "VIDEO":
             cont = self._post("me/media", http_post, media_type="REELS", video_url=url_de(origem["media_url"]), caption=legenda,
                               share_to_feed="true")
@@ -348,6 +350,7 @@ CREATE TABLE IF NOT EXISTS ig_agenda (chave TEXT NOT NULL, conta TEXT NOT NULL, 
     titulo TEXT, criado_em TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (chave, conta));
 CREATE TABLE IF NOT EXISTS ig_agenda_midia (chave TEXT NOT NULL, conta TEXT NOT NULL, pos INT NOT NULL, tipo TEXT NOT NULL,
     dados BYTEA NOT NULL, PRIMARY KEY (chave, conta, pos));
+ALTER TABLE ig_agenda ADD COLUMN IF NOT EXISTS formato TEXT NOT NULL DEFAULT 'feed';
 CREATE INDEX IF NOT EXISTS ig_comentarios_criado ON ig_comentarios (conta, criado_em);
 CREATE INDEX IF NOT EXISTS ig_posts_publicado ON ig_posts (conta, publicado_em);
 """
@@ -762,7 +765,7 @@ def guardar_bytes(conteudo: bytes, tipo: str, base_url: str) -> str:
 
 
 def publicar_novo(chave: str, conta: str, legenda: str, midias: list[dict], http: Http | None = None,
-                  http_post: Http | None = None, espera: float = 5, base_url: str = "") -> dict:
+                  http_post: Http | None = None, espera: float = 5, base_url: str = "", formato: str = "feed") -> dict:
     """Publica um post NOVO (da agenda de Dé) a partir de imagens/videos enviados em base64.
     midias = [{"tipo": "image/jpeg"|"video/mp4", "base64": "..."}]; 2 a 10 viram carrossel.
     'chave' (ex.: "2026-12-20-natal") garante uma publicacao so por conta (tabela ig_agendados)."""
@@ -776,6 +779,8 @@ def publicar_novo(chave: str, conta: str, legenda: str, midias: list[dict], http
         raise RespostaRecusada("legenda com mais de 2200 caracteres")
     if not 1 <= len(midias or []) <= 10:
         raise RespostaRecusada("mande de 1 a 10 midias")
+    if formato == "story" and (len(midias) != 1 or (midias[0].get("tipo") or "").lower() != "image/jpeg"):
+        raise RespostaRecusada("story: 1 imagem image/jpeg por vez")
     arquivos = []
     for m in midias:
         tipo = str(m.get("tipo") or "").lower()
@@ -797,7 +802,9 @@ def publicar_novo(chave: str, conta: str, legenda: str, midias: list[dict], http
         con.commit()
         try:
             urls = [(guardar_bytes(b, t, base_url), TIPOS_MIDIA[t]) for b, t in arquivos]
-            if len(urls) > 1:
+            if formato == "story":
+                origem = {"media_type": "STORY", "media_url": urls[0][0]}
+            elif len(urls) > 1:
                 origem = {"media_type": "CAROUSEL_ALBUM",
                           "children": {"data": [{"media_type": mt, "media_url": u} for u, mt in urls]}}
             else:
@@ -829,14 +836,17 @@ def agendados() -> list[dict]:
         return [_jsonavel(dict(zip(nomes, r))) for r in cur.fetchall()]
 
 
-def agenda_guardar(chave: str, conta: str, dia: str, legenda: str, midias: list[dict], titulo: str = "") -> dict:
+def agenda_guardar(chave: str, conta: str, dia: str, legenda: str, midias: list[dict], titulo: str = "",
+                   formato: str = "feed") -> dict:
     """Guarda um post na agenda (imagens no banco). Reenviar a mesma chave troca o conteudo, se ainda nao publicado."""
     import base64
     import datetime as _dt
     chave, legenda = (chave or "").strip()[:120], (legenda or "").strip()
     if conta not in CONTAS:
         raise RespostaRecusada("conta invalida (contagem ou bh)")
-    if not chave or not legenda:
+    if formato not in ("feed", "story"):
+        raise RespostaRecusada("formato: feed ou story")
+    if not chave or (not legenda and formato != "story"):
         raise RespostaRecusada("falta chave ou legenda")
     if len(legenda) > 2200:
         raise RespostaRecusada("legenda com mais de 2200 caracteres")
@@ -865,9 +875,9 @@ def agenda_guardar(chave: str, conta: str, dia: str, legenda: str, midias: list[
         if cur.fetchone():
             raise RespostaRecusada("esse post ja foi publicado")
         con.execute("DELETE FROM ig_agenda_midia WHERE chave = %s AND conta = %s", (chave, conta))
-        con.execute("""INSERT INTO ig_agenda (chave, conta, dia, legenda, titulo) VALUES (%s, %s, %s, %s, %s)
+        con.execute("""INSERT INTO ig_agenda (chave, conta, dia, legenda, titulo, formato) VALUES (%s, %s, %s, %s, %s, %s)
                        ON CONFLICT (chave, conta) DO UPDATE SET dia = EXCLUDED.dia, legenda = EXCLUDED.legenda,
-                       titulo = EXCLUDED.titulo""", (chave, conta, data, legenda, titulo))
+                       titulo = EXCLUDED.titulo, formato = EXCLUDED.formato""", (chave, conta, data, legenda, titulo, formato))
         for i, (tipo, b) in enumerate(arqs):
             con.execute("INSERT INTO ig_agenda_midia (chave, conta, pos, tipo, dados) VALUES (%s, %s, %s, %s, %s)",
                         (chave, conta, i, tipo, b))
@@ -879,7 +889,7 @@ def agenda_listar() -> list[dict]:
     with _con() as con:
         _garantir(con)
         cur = con.cursor()
-        cur.execute("""SELECT a.dia, a.chave, a.conta, a.titulo, left(a.legenda, 80) AS legenda_inicio,
+        cur.execute("""SELECT a.dia, a.chave, a.conta, a.formato, a.titulo, left(a.legenda, 80) AS legenda_inicio,
                        (SELECT count(*) FROM ig_agenda_midia m WHERE m.chave = a.chave AND m.conta = a.conta) AS midias,
                        g.link, g.novo_id
                        FROM ig_agenda a LEFT JOIN ig_agendados g ON g.chave = a.chave AND g.conta = a.conta
@@ -899,36 +909,36 @@ def agenda_executar(hoje: str = "", base_url: str = "", http: Http | None = None
     with _con() as con:
         _garantir(con)
         cur = con.cursor()
-        cur.execute("""SELECT a.chave FROM ig_agenda a
-                       WHERE a.dia <= %s AND NOT EXISTS (SELECT 1 FROM ig_agendados g WHERE g.chave = a.chave AND g.conta = a.conta)
-                       ORDER BY a.dia, a.chave LIMIT 1""", (dia,))
-        item = cur.fetchone()
-        if not item:
+        pend = """NOT EXISTS (SELECT 1 FROM ig_agendados g WHERE g.chave = a.chave AND g.conta = a.conta)"""
+        cur.execute(f"SELECT min(a.dia) FROM ig_agenda a WHERE a.dia <= %s AND {pend}", (dia,))
+        dia_exec = cur.fetchone()[0]
+        if not dia_exec:
             return {"ok": True, "publicado": False, "motivo": "nada pendente para hoje", "dia": str(dia)}
-        chave = item[0]
-        cur.execute("""SELECT a.conta, a.legenda FROM ig_agenda a WHERE a.chave = %s
-                       AND NOT EXISTS (SELECT 1 FROM ig_agendados g WHERE g.chave = a.chave AND g.conta = a.conta)
-                       ORDER BY a.conta""", (chave,))
-        contas = cur.fetchall()
+        cur.execute(f"""SELECT a.chave, a.conta, a.legenda, a.formato FROM ig_agenda a WHERE a.dia = %s AND {pend}
+                        ORDER BY (a.formato = 'story'), a.chave, a.conta""", (dia_exec,))
+        pendentes = cur.fetchall()
         fila = []
-        for conta, legenda in contas:
+        for chave, conta, legenda, formato in pendentes:
             cur.execute("SELECT tipo, dados FROM ig_agenda_midia WHERE chave = %s AND conta = %s ORDER BY pos", (chave, conta))
-            fila.append((conta, legenda, [{"tipo": t, "base64": base64.b64encode(bytes(d)).decode()}
-                                          for t, d in cur.fetchall()]))
+            fila.append((chave, conta, legenda, formato, [{"tipo": t, "base64": base64.b64encode(bytes(d)).decode()}
+                                                          for t, d in cur.fetchall()]))
     resultados, erros = {}, {}
-    for conta, legenda, midias in fila:
+    for chave, conta, legenda, formato, midias in fila:
+        rot = f"{chave}/{conta}"
         try:
-            resultados[conta] = publicar_novo(chave, conta, legenda, midias, http, http_post, espera, base_url)
+            resultados[rot] = publicar_novo(chave, conta, legenda, midias, http, http_post, espera, base_url, formato)
         except (RespostaRecusada, ErroMeta) as e:
-            erros[conta] = str(e)
-    if "contagem" in resultados and "bh" in resultados:
-        with _con() as con:
-            con.execute("""INSERT INTO ig_republicados (origem_id, destino, novo_id, link, legenda) VALUES (%s, 'bh', %s, %s, %s)
-                           ON CONFLICT DO NOTHING""", (resultados["contagem"]["novo_id"], resultados["bh"]["novo_id"],
-                                                       resultados["bh"]["link"], "agenda direta"))
-            con.commit()
-    return {"ok": not erros, "publicado": bool(resultados), "chave": chave, "dia": str(dia),
-            "resultados": resultados, "erros": erros}
+            erros[rot] = str(e)
+    # o post de feed de Contagem ja sai tambem em BH: marca como republicado p/ a rotina da noite nao duplicar
+    for rot, r in list(resultados.items()):
+        chave, conta = rot.split("/")
+        outro = resultados.get(f"{chave}/bh")
+        if conta == "contagem" and outro and "-story" not in chave:
+            with _con() as con:
+                con.execute("""INSERT INTO ig_republicados (origem_id, destino, novo_id, link, legenda) VALUES (%s, 'bh', %s, %s, %s)
+                               ON CONFLICT DO NOTHING""", (r["novo_id"], outro["novo_id"], outro["link"], "agenda direta"))
+                con.commit()
+    return {"ok": not erros, "publicado": bool(resultados), "dia": str(dia_exec), "resultados": resultados, "erros": erros}
 
 
 def republicados(destino: str = "bh") -> list[dict]:
