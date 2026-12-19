@@ -33,7 +33,7 @@ class MetaFalso:
             return {"data": [{"id": "p1", "caption": "Limpeza de fachada", "media_product_type": "REELS", "media_type": "VIDEO",
                               "permalink": "https://www.instagram.com/reel/x/", "timestamp": "2026-12-17T15:00:00+0000",
                               "comments_count": 2, "like_count": 40}],
-                    "paging": {"next": "https://graph.instagram.com/v26.0/me/media?after=abc"}}
+                    "paging": {"cursors": {"after": "abc"}, "next": "https://graph.instagram.com/v27.0/me/media?after=abc"}}
         if url.endswith("/p1/comments"):
             return {"data": [
                 {"id": "c1", "text": "Que trabalho lindo!", "username": "cliente1", "timestamp": "2026-12-17T16:00:00+0000",
@@ -61,8 +61,9 @@ def test_posts_seguem_paginas_e_param_no_limite():
     meta = MetaFalso()
     posts = ig.Cliente("t", meta).posts(limite=50)
     assert [p["id"] for p in posts] == ["p1", "p2"]
-    # a 2a pagina usa o link "next" do Meta como veio (ja tem o token)
-    assert meta.chamadas[1][0].endswith("after=abc") and meta.chamadas[1][1] == {}
+    # a 2a pagina vai pelo cursor, com a nossa versao e o nosso token (o link "next" do Meta da erro #200)
+    assert meta.chamadas[1][0].endswith("/me/media") and meta.chamadas[1][1]["after"] == "abc"
+    assert meta.chamadas[1][1]["access_token"] == "t"
 
 
 def test_comentarios_marcam_respondido_e_nosso():

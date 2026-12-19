@@ -199,10 +199,13 @@ class Cliente:
         corpo = self.get(caminho, **params)
         while True:
             out += corpo.get("data") or []
-            prox = (corpo.get("paging") or {}).get("next")
-            if len(out) >= limite or not prox:
+            paging = corpo.get("paging") or {}
+            depois = (paging.get("cursors") or {}).get("after")
+            if len(out) >= limite or not paging.get("next") or not depois:
                 return out[:limite]
-            corpo = self.get(prox)   # o link "next" ja traz o token
+            # pede a pagina seguinte pelo cursor, com a nossa versao e o nosso token: seguir o link "next"
+            # do Meta (que vem com outra versao da API) da "(#200) Provide valid app ID" no login unificado
+            corpo = self.get(caminho, **{**params, "after": depois})
 
     def perfil(self) -> dict:
         campos = "id,username,name,followers_count,follows_count,media_count" if self.unificado else \
