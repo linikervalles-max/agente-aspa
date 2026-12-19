@@ -372,6 +372,7 @@ def _garantir(con) -> None:
     global _pronto
     if not _pronto:
         con.execute(CRIAR)
+        con.commit()
         _pronto = True
 
 
