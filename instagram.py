@@ -472,6 +472,7 @@ def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | N
     perfil = cli.perfil()
     res["usuario"] = perfil.get("username")
     res["seguidores"] = perfil.get("followers_count")
+    res["midias"] = perfil.get("media_count")
     res["token"] = renovar_se_preciso(con, conta, cli)
     if cli.unificado:
         res["permissoes"] = permissoes_do_token(cli)
@@ -887,8 +888,10 @@ def painel(dias: int = 60) -> dict:
                 r = con.execute("SELECT (metricas->>'seguidores_total')::int FROM ig_dia WHERE conta = %s "
                                 "AND metricas ? 'seguidores_total' ORDER BY dia DESC LIMIT 1", (conta,)).fetchone()
                 seg = r[0] if r else None
-            n = con.execute("SELECT count(*) FROM ig_posts WHERE conta = %s AND coalesce(formato, '') <> 'STORY'",
-                            (conta,)).fetchone()[0]
+            n = (ESTADO["contas"].get(conta) or {}).get("midias")
+            if n is None:
+                n = con.execute("SELECT count(*) FROM ig_posts WHERE conta = %s AND coalesce(formato, '') <> 'STORY'",
+                                (conta,)).fetchone()[0]
             perfil.append({"account_name": CONTA_PAINEL[conta], "followers_count": seg, "media_count": n})
         cur.execute("SELECT conta, publicado_em, tipo, formato, legenda, link, metricas FROM ig_posts "
                     "WHERE publicado_em > now() - interval '30 days' AND coalesce(formato, '') <> 'STORY' "
