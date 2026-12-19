@@ -513,6 +513,33 @@ def dados(dias: int = 30, conta: str = "") -> dict:
         }
 
 
+def pendentes(atualizar: bool = False, dias: int = 30) -> dict:
+    """Comentarios de 1o nivel ainda sem resposta da propria conta, com o post. So dado publico
+    (o que qualquer pessoa ve no Instagram): serve a rotina de comentarios sem senha.
+    atualizar=True coleta antes, no maximo uma vez a cada 5 minutos."""
+    ultima = ESTADO.get("ultima_coleta")
+    if atualizar and (ultima is None or time.time() - ultima > 300):
+        coletar()
+    with _con() as con:
+        _garantir(con)
+        cur = con.cursor()
+        cur.execute("""SELECT c.id, c.conta, c.usuario, c.texto, c.criado_em, c.post_id, p.link, p.legenda
+            FROM ig_comentarios c LEFT JOIN ig_posts p ON p.id = c.post_id
+            WHERE c.pai_id IS NULL AND NOT COALESCE(c.nosso, false) AND NOT COALESCE(c.respondido, false)
+              AND c.criado_em > now() - make_interval(days => %s)
+            ORDER BY c.criado_em""", (max(1, min(dias, 400)),))
+        nomes = [d.name for d in cur.description]
+        itens = [_jsonavel(dict(zip(nomes, r))) for r in cur.fetchall()]
+    for i in itens:
+        i["legenda"] = (i.get("legenda") or "")[:300]
+        i["conta_nome"] = NOME_CONTA.get(i["conta"], i["conta"])
+    ult = ESTADO.get("ultima_coleta")
+    return {"gerado_em": datetime.now(BR).isoformat(timespec="seconds"),
+            "ultima_coleta": datetime.fromtimestamp(ult, BR).isoformat(timespec="seconds") if ult else None,
+            "contas_ok": {c: bool(ESTADO["contas"].get(c, {}).get("ok")) for c in contas_configuradas()},
+            "total": len(itens), "pendentes": itens}
+
+
 def _jsonavel(d: dict) -> dict:
     return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in d.items()}
 

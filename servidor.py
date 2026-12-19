@@ -1459,6 +1459,14 @@ def instagram_dados(request: Request, dias: int = 30, conta: str = "", atualizar
     return instagram.dados(dias=max(1, min(dias, 400)), conta=conta)
 
 
+@app.get("/instagram/pendentes")
+def instagram_pendentes(atualizar: str = "", dias: int = 30) -> dict:
+    """Sem senha de proposito: so comentarios publicos ainda sem resposta (para a rotina das 21h57)."""
+    if not instagram.ligado():
+        raise HTTPException(status_code=503, detail="instagram desligado")
+    return instagram.pendentes(atualizar=atualizar in ("1", "sim", "true"), dias=dias)
+
+
 @app.post("/instagram/coletar")
 def instagram_coletar(request: Request):
     from fastapi.responses import RedirectResponse

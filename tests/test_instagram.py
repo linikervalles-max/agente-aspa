@@ -184,3 +184,11 @@ def test_token_unificado_usa_graph_facebook_e_id_da_conta():
     assert cli.perfil()["username"] == "mariabrasileira.bh.centrosul"
     assert cli.posts() == []
     assert all(u.startswith("https://graph.facebook.com/") for u in chamadas)
+
+
+def test_pendentes_traz_so_o_sem_resposta_com_o_post(banco):
+    ig.coletar(MetaFalso())
+    r = ig.pendentes()
+    assert r["total"] == 1 and r["pendentes"][0]["id"] == "c2"
+    assert r["pendentes"][0]["conta_nome"] and "link" in r["pendentes"][0]
+    assert "token" not in json.dumps(r)
