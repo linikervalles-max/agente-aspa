@@ -6,7 +6,8 @@ Le, das contas da Maria Brasileira, so o que as rotinas usam:
 - metricas da conta por dia (alcance, visualizacoes, seguidores) e o publico (cidade, idade, genero).
 
 Tudo fica no Postgres (tabelas ig_*), entao o historico passa dos 30 dias do Windsor Trial.
-NADA aqui publica, responde ou apaga no Instagram: e so leitura.
+Unica escrita: responder() publica UMA resposta a um comentario de 1o nivel (POST /instagram/responder,
+com senha), com trava contra resposta dupla (tabela ig_respostas). Nada mais publica ou apaga.
 
 Variaveis (Railway):
 - IG_TOKEN_CONTAGEM, IG_TOKEN_BH: token de 60 dias gerado no app do Meta (Instagram > Configuracao da API).
@@ -84,6 +85,18 @@ def _http_padrao(url: str, params: dict) -> Any:
     return corpo
 
 
+def _http_post_padrao(url: str, params: dict) -> Any:
+    import httpx
+    r = httpx.post(url, data=params, timeout=20)
+    try:
+        corpo = r.json()
+    except ValueError:
+        corpo = {"error": {"message": r.text[:200]}}
+    if r.status_code != 200 or (isinstance(corpo, dict) and "error" in corpo):
+        raise ErroMeta(r.status_code, corpo)
+    return corpo
+
+
 # ------------------------------------------------------------------ leitura (sem banco)
 class Cliente:
     """Le uma conta. Token IGAA (login do Instagram) usa graph.instagram.com e /me.
@@ -117,6 +130,12 @@ class Cliente:
             params["access_token"] = self.token
             caminho = f"{self.base}/{versao()}/{caminho.lstrip('/')}"
         return self.http(caminho, params)
+
+    def responder(self, comment_id: str, mensagem: str, http_post: Http | None = None) -> str:
+        """Unica escrita: resposta publica a um comentario. Devolve o id da resposta."""
+        url = f"{self.base}/{versao()}/{comment_id}/replies"
+        corpo = (http_post or _http_post_padrao)(url, {"message": mensagem, "access_token": self.token})
+        return str((corpo or {}).get("id") or "")
 
     def _paginas(self, caminho: str, limite: int, **params) -> list[dict]:
         out: list[dict] = []
@@ -259,6 +278,8 @@ CREATE TABLE IF NOT EXISTS ig_dia (conta TEXT NOT NULL, dia DATE NOT NULL, metri
     atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (conta, dia));
 CREATE TABLE IF NOT EXISTS ig_publico (conta TEXT NOT NULL, mes TEXT NOT NULL, dados JSONB NOT NULL,
     atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (conta, mes));
+CREATE TABLE IF NOT EXISTS ig_respostas (comentario_id TEXT PRIMARY KEY, conta TEXT NOT NULL, resposta_id TEXT,
+    mensagem TEXT NOT NULL, em TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS ig_comentarios_criado ON ig_comentarios (conta, criado_em);
 CREATE INDEX IF NOT EXISTS ig_posts_publicado ON ig_posts (conta, publicado_em);
 """
@@ -438,6 +459,7 @@ def _logar_pendentes(con, conta: str) -> None:
         cur.execute("""SELECT id, post_id, usuario, texto, criado_em FROM ig_comentarios
             WHERE conta = %s AND pai_id IS NULL AND NOT COALESCE(nosso, false)
               AND NOT COALESCE(respondido, false) AND criado_em > now() - interval '30 days'
+              AND NOT EXISTS (SELECT 1 FROM ig_respostas r WHERE r.comentario_id = ig_comentarios.id)
             ORDER BY criado_em""", (conta,))
         linhas = cur.fetchall()
         log.info("instagram %s: %d comentario(s) sem resposta", conta, len(linhas))
@@ -513,6 +535,52 @@ def dados(dias: int = 30, conta: str = "") -> dict:
         }
 
 
+class RespostaRecusada(Exception):
+    pass
+
+
+def responder(conta: str, comentario_id: str, mensagem: str, http: Http | None = None,
+              http_post: Http | None = None) -> dict:
+    """Publica UMA resposta a um comentario de 1o nivel da conta. Recusa se o comentario nao e da conta,
+    se ja tem resposta nossa (no Meta ou enviada por aqui) ou se a mensagem e vazia/longa demais."""
+    mensagem = (mensagem or "").strip()
+    if conta not in CONTAS:
+        raise RespostaRecusada("conta desconhecida")
+    if not mensagem or len(mensagem) > 2200:
+        raise RespostaRecusada("mensagem vazia ou com mais de 2200 caracteres")
+    with _con() as con:
+        _garantir(con)
+        cur = con.cursor()
+        cur.execute("SELECT pai_id, nosso, respondido FROM ig_comentarios WHERE id = %s AND conta = %s",
+                    (comentario_id, conta))
+        linha = cur.fetchone()
+        if not linha:
+            raise RespostaRecusada("comentario nao encontrado nessa conta (rode a coleta antes)")
+        pai_id, nosso, respondido = linha
+        if pai_id or nosso:
+            raise RespostaRecusada("so respondo comentario de primeiro nivel de outra pessoa")
+        if respondido:
+            raise RespostaRecusada("comentario ja tem resposta da conta")
+        # trava contra resposta dupla (duas rodadas ao mesmo tempo): reserva antes de publicar
+        cur.execute("INSERT INTO ig_respostas (comentario_id, conta, mensagem) VALUES (%s, %s, %s) "
+                    "ON CONFLICT (comentario_id) DO NOTHING", (comentario_id, conta, mensagem))
+        if cur.rowcount == 0:
+            raise RespostaRecusada("ja foi respondido por aqui")
+        con.commit()
+        try:
+            cli = Cliente(token_da_conta(con, conta), http, conta)
+            resposta_id = cli.responder(comentario_id, mensagem, http_post)
+        except Exception:
+            con.execute("DELETE FROM ig_respostas WHERE comentario_id = %s", (comentario_id,))
+            con.commit()
+            raise
+        con.execute("UPDATE ig_respostas SET resposta_id = %s WHERE comentario_id = %s", (resposta_id, comentario_id))
+        con.execute("UPDATE ig_comentarios SET respondido = true WHERE id = %s", (comentario_id,))
+        con.commit()
+    log.info("instagram %s: respondido comentario %s (resposta %s)", conta, comentario_id, resposta_id)
+    return {"ok": True, "conta": conta, "comentario_id": comentario_id, "resposta_id": resposta_id}
+
+
 def pendentes(atualizar: bool = False, dias: int = 30) -> dict:
     """Comentarios de 1o nivel ainda sem resposta da propria conta, com o post. So dado publico
     (o que qualquer pessoa ve no Instagram): serve a rotina de comentarios sem senha.
@@ -526,6 +594,7 @@ def pendentes(atualizar: bool = False, dias: int = 30) -> dict:
         cur.execute("""SELECT c.id, c.conta, c.usuario, c.texto, c.criado_em, c.post_id, p.link, p.legenda
             FROM ig_comentarios c LEFT JOIN ig_posts p ON p.id = c.post_id
             WHERE c.pai_id IS NULL AND NOT COALESCE(c.nosso, false) AND NOT COALESCE(c.respondido, false)
+              AND NOT EXISTS (SELECT 1 FROM ig_respostas r WHERE r.comentario_id = c.id)
               AND c.criado_em > now() - make_interval(days => %s)
             ORDER BY c.criado_em""", (max(1, min(dias, 400)),))
         nomes = [d.name for d in cur.description]

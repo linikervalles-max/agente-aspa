@@ -109,7 +109,7 @@ def banco(monkeypatch):
         pytest.skip("defina IG_PG_URL para testar com Postgres")
     import psycopg
     with psycopg.connect(url, autocommit=True) as con:
-        for t in ("ig_tokens", "ig_posts", "ig_comentarios", "ig_dia", "ig_publico"):
+        for t in ("ig_tokens", "ig_posts", "ig_comentarios", "ig_dia", "ig_publico", "ig_respostas"):
             con.execute(f"DROP TABLE IF EXISTS {t}")
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("IG_TOKEN_CONTAGEM", "token-da-variavel")
@@ -192,3 +192,35 @@ def test_pendentes_traz_so_o_sem_resposta_com_o_post(banco):
     assert r["total"] == 1 and r["pendentes"][0]["id"] == "c2"
     assert r["pendentes"][0]["conta_nome"] and "link" in r["pendentes"][0]
     assert "token" not in json.dumps(r)
+
+
+def test_responder_publica_uma_vez_e_tira_dos_pendentes(banco):
+    ig.coletar(MetaFalso())
+    posts = []
+
+    def post(url, params):
+        posts.append((url, dict(params)))
+        return {"id": "resp1"}
+
+    r = ig.responder("contagem", "c2", "Oi, obrigada!", http_post=post)
+    assert r["resposta_id"] == "resp1" and posts[0][0].endswith("/c2/replies")
+    assert posts[0][1]["message"] == "Oi, obrigada!"
+    assert ig.pendentes()["total"] == 0
+    with pytest.raises(ig.RespostaRecusada):
+        ig.responder("contagem", "c2", "de novo", http_post=post)
+    with pytest.raises(ig.RespostaRecusada):   # ja respondido no Meta
+        ig.responder("contagem", "c1", "oi", http_post=post)
+    with pytest.raises(ig.RespostaRecusada):   # conta errada
+        ig.responder("bh", "c2", "oi", http_post=post)
+    assert len(posts) == 1
+
+
+def test_responder_libera_de_novo_se_o_meta_recusar(banco):
+    ig.coletar(MetaFalso())
+
+    def falha(url, params):
+        raise ig.ErroMeta(400, {"error": {"code": 10, "message": "sem permissao"}})
+
+    with pytest.raises(ig.ErroMeta):
+        ig.responder("contagem", "c2", "oi", http_post=falha)
+    assert ig.pendentes()["total"] == 1

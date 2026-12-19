@@ -1467,6 +1467,26 @@ def instagram_pendentes(atualizar: str = "", dias: int = 30) -> dict:
     return instagram.pendentes(atualizar=atualizar in ("1", "sim", "true"), dias=dias)
 
 
+@app.post("/instagram/responder")
+async def instagram_responder(request: Request) -> dict:
+    """Unica escrita do Instagram: responde UM comentario. Senha do painel (Bearer). Corpo JSON:
+    {"conta": "contagem"|"bh", "comentario_id": "...", "mensagem": "..."}"""
+    _checar_painel_ou_bearer(request)
+    if not instagram.ligado():
+        raise HTTPException(status_code=503, detail="instagram desligado")
+    try:
+        corpo = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="corpo JSON invalido")
+    try:
+        return instagram.responder(str(corpo.get("conta") or ""), str(corpo.get("comentario_id") or ""),
+                                   str(corpo.get("mensagem") or ""))
+    except instagram.RespostaRecusada as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except instagram.ErroMeta as e:
+        raise HTTPException(status_code=502, detail=f"Meta recusou: {e}")
+
+
 @app.post("/instagram/coletar")
 def instagram_coletar(request: Request):
     from fastapi.responses import RedirectResponse

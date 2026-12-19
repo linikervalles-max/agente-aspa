@@ -140,11 +140,12 @@ Lembrete para quem não tem atendimento há X dias, no estilo "seu último atend
   Botão "Não quero receber" do modelo tira o cliente para sempre (`reativacao_optout`), sem chamar a IA.
 - Nada é enviado pelo código: o disparo é feito no Aspa com o modelo aprovado.
 
-## Instagram pela API oficial do Meta (só leitura)
+## Instagram pela API oficial do Meta
 
 `instagram.py` lê das contas da Maria Brasileira posts, comentários com respostas, métricas por post e por dia e o público
-(cidade, idade, gênero), e guarda no Postgres (tabelas `ig_*`), com histórico além dos 30 dias do Windsor. Nada é publicado
-nem respondido no Instagram.
+(cidade, idade, gênero), e guarda no Postgres (tabelas `ig_*`), com histórico além dos 30 dias do Windsor. Única escrita: `POST /instagram/responder` (Bearer PAINEL_SENHA,
+JSON `{conta, comentario_id, mensagem}`) responde um comentário de 1º nível, uma vez só. `GET /instagram/pendentes`
+(sem senha, só comentários públicos sem resposta; `?atualizar=1` coleta antes, no máximo a cada 5 min) serve a rotina das 21h57.
 
 - Variáveis: `IG_TOKEN_CONTAGEM`, `IG_TOKEN_BH` (token de 60 dias do app do Meta, Instagram > Configuração da API, com
   `instagram_business_basic`, `instagram_business_manage_comments`, `instagram_business_manage_insights`).
