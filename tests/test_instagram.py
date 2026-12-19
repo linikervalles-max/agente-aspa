@@ -163,7 +163,24 @@ def test_token_vencido_aparece_no_status(banco):
 def test_formato_e_limpeza_do_token(monkeypatch):
     assert ig.limpar_token(' "IGAAxyz\n" ') == "IGAAxyz"
     monkeypatch.setenv("IG_TOKEN_CONTAGEM", "EAAB" + "x" * 200)
-    assert "LOGIN DO FACEBOOK" in ig.formato_token("contagem")
+    assert "unificado" in ig.formato_token("contagem")
     monkeypatch.setenv("IG_TOKEN_CONTAGEM", " IGAA123 ")
     f = ig.formato_token("contagem")
     assert "cortado" in f and "limpo" in f and "123" not in f
+
+
+def test_token_unificado_usa_graph_facebook_e_id_da_conta():
+    chamadas = []
+
+    def http(url, params):
+        chamadas.append(url)
+        if url.endswith("/17841437877527307"):
+            return {"id": "17841437877527307", "username": "mariabrasileira.bh.centrosul", "followers_count": 10}
+        if url.endswith("/17841437877527307/media"):
+            return {"data": []}
+        raise AssertionError(url)
+
+    cli = ig.Cliente("EAAtoken", http, "bh")
+    assert cli.perfil()["username"] == "mariabrasileira.bh.centrosul"
+    assert cli.posts() == []
+    assert all(u.startswith("https://graph.facebook.com/") for u in chamadas)

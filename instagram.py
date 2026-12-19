@@ -30,7 +30,10 @@ from zoneinfo import ZoneInfo
 
 log = logging.getLogger("instagram")
 BR = ZoneInfo("America/Sao_Paulo")
-BASE = "https://graph.instagram.com"
+BASE = "https://graph.instagram.com"          # token do login do Instagram (IGAA...)
+BASE_FB = "https://graph.facebook.com"         # token do login unificado / Facebook (EAA...)
+# id das contas no Instagram (publicos; sobrescreviveis por IG_ID_CONTAGEM / IG_ID_BH)
+IDS_PADRAO = {"contagem": "17841425060628296", "bh": "17841437877527307"}
 
 CONTAS = {"contagem": "IG_TOKEN_CONTAGEM", "bh": "IG_TOKEN_BH"}
 NOME_CONTA = {"contagem": "Contagem", "bh": "BH Centro-Sul"}
@@ -83,15 +86,37 @@ def _http_padrao(url: str, params: dict) -> Any:
 
 # ------------------------------------------------------------------ leitura (sem banco)
 class Cliente:
-    def __init__(self, token: str, http: Http | None = None):
+    """Le uma conta. Token IGAA (login do Instagram) usa graph.instagram.com e /me.
+    Token EAA (login unificado do Meta, desde 2026) usa graph.facebook.com e o id da conta no lugar de /me;
+    o mesmo token pode valer para as duas contas."""
+
+    def __init__(self, token: str, http: Http | None = None, conta: str = ""):
         self.token = token
         self.http = http or _http_padrao
+        self.unificado = token.startswith("EAA")
+        self.base = BASE_FB if self.unificado else BASE
+        self.eu = "me"
+        if self.unificado:
+            self.eu = os.environ.get(f"IG_ID_{conta.upper()}", "") or IDS_PADRAO.get(conta, "") or self._id_atribuido(conta)
+
+    def _id_atribuido(self, conta: str) -> str:
+        try:
+            corpo = self.get("me/assigned_instagram_accounts", fields="id,username")
+        except ErroMeta:
+            return "me"
+        alvo = {"contagem": "contagem", "bh": "centrosul"}.get(conta, conta)
+        for c in corpo.get("data") or []:
+            if alvo in (c.get("username") or ""):
+                return c["id"]
+        return "me"
 
     def get(self, caminho: str, **params) -> Any:
-        url = caminho if caminho.startswith("http") else f"{BASE}/{versao()}/{caminho.lstrip('/')}"
         if not caminho.startswith("http"):
+            if caminho == "me" or caminho.startswith("me/"):
+                caminho = self.eu + caminho[2:] if not caminho.startswith("me/assigned") else caminho
             params["access_token"] = self.token
-        return self.http(url, params)
+            caminho = f"{self.base}/{versao()}/{caminho.lstrip('/')}"
+        return self.http(caminho, params)
 
     def _paginas(self, caminho: str, limite: int, **params) -> list[dict]:
         out: list[dict] = []
@@ -104,7 +129,9 @@ class Cliente:
             corpo = self.get(prox)   # o link "next" ja traz o token
 
     def perfil(self) -> dict:
-        return self.get("me", fields="user_id,username,name,followers_count,follows_count,media_count")
+        campos = "id,username,name,followers_count,follows_count,media_count" if self.unificado else \
+            "user_id,username,name,followers_count,follows_count,media_count"
+        return self.get("me", fields=campos)
 
     def posts(self, limite: int = 50) -> list[dict]:
         return self._paginas("me/media", limite, fields=CAMPOS_POST, limit=min(limite, 50))
@@ -279,9 +306,9 @@ def formato_token(conta: str) -> str:
     if t != bruto:
         obs.append("tinha espaço/aspas/quebra (limpo automaticamente)")
     if t.startswith("EAA"):
-        obs.append("é token do LOGIN DO FACEBOOK (começa com EAA); precisa ser o do login do Instagram (começa com IG)")
+        obs.append("token do login unificado do Meta")
     elif not t.startswith("IG"):
-        obs.append("não começa com IG")
+        obs.append("não começa com IG nem EAA")
     if len(t) < 100:
         obs.append("curto demais: parece cortado")
     return f"{len(t)} caracteres, começa com {t[:4]}…" + (f" ({'; '.join(obs)})" if obs else "")
@@ -300,7 +327,10 @@ def token_da_conta(con, conta: str) -> str:
 
 
 def renovar_se_preciso(con, conta: str, cli: Cliente) -> str:
-    """Renova a cada 7 dias (o token dura 60). Falha na renovacao nao impede a coleta."""
+    """Renova a cada 7 dias (o token dura 60). Falha na renovacao nao impede a coleta.
+    Token do login unificado (EAA) nao se renova por aqui: a validade vem da configuracao do app."""
+    if cli.unificado:
+        return "login unificado (sem renovação)"
     linha = con.execute("SELECT renovado_em FROM ig_tokens WHERE conta = %s", (conta,)).fetchone()
     if linha and linha[0] and datetime.now(timezone.utc) - linha[0] < timedelta(days=7):
         return "em dia"
@@ -340,7 +370,7 @@ def coletar_conta(con, conta: str, http: Http | None = None, agora: datetime | N
                   dias_metricas_post: int = 30, posts_comentarios: int = 30) -> dict:
     """Uma rodada completa de uma conta. Devolve um resumo (sem token)."""
     agora = agora or datetime.now(BR)
-    cli = Cliente(token_da_conta(con, conta), http)
+    cli = Cliente(token_da_conta(con, conta), http, conta)
     res: dict[str, Any] = {"conta": conta}
     perfil = cli.perfil()
     res["usuario"] = perfil.get("username")
