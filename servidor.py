@@ -1502,11 +1502,21 @@ async def instagram_republicar(request: Request) -> dict:
     try:
         return await asyncio.to_thread(instagram.republicar, str(corpo.get("origem_id") or ""),
                                        str(corpo.get("destino") or "bh"), str(corpo.get("legenda") or ""),
-                                       str(corpo.get("origem") or "contagem"))
+                                       str(corpo.get("origem") or "contagem"), base_url=_url_publica(request))
     except instagram.RespostaRecusada as e:
         raise HTTPException(status_code=409, detail=str(e))
     except instagram.ErroMeta as e:
         raise HTTPException(status_code=502, detail=f"Meta recusou: {e}")
+
+
+@app.get("/ig-midia/{chave}")
+def ig_midia(chave: str):
+    """Copia temporaria (1 h) de uma midia que o Meta vai baixar para publicar no outro Instagram."""
+    from fastapi.responses import Response
+    item = instagram.MIDIA_TEMP.get(chave)
+    if not item or item[2] < time.time():
+        raise HTTPException(status_code=404)
+    return Response(content=item[0], media_type=item[1])
 
 
 @app.get("/instagram/republicados")

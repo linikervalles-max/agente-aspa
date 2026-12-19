@@ -157,26 +157,29 @@ class Cliente:
             time.sleep(espera)
         raise ErroMeta(408, {"error": {"message": "Meta demorou demais para processar o video"}})
 
-    def publicar_copia(self, origem: dict, legenda: str, http_post: Http | None = None, espera: float = 5) -> str:
-        """Publica nesta conta uma copia do post 'origem' (dict de midia_para_copiar). Devolve o id novo."""
+    def publicar_copia(self, origem: dict, legenda: str, http_post: Http | None = None, espera: float = 5,
+                       url_de: Callable[[str], str] | None = None) -> str:
+        """Publica nesta conta uma copia do post 'origem' (dict de midia_para_copiar). Devolve o id novo.
+        url_de troca a URL do CDN do Instagram por uma nossa (o Meta recusa buscar a propria CDN: erro 2207076)."""
+        url_de = url_de or (lambda u: u)
         tipo = origem.get("media_type")
         if tipo == "CAROUSEL_ALBUM":
             filhos = []
             for f in (origem.get("children") or {}).get("data") or []:
                 if f.get("media_type") == "VIDEO":
-                    c = self._post("me/media", http_post, media_type="VIDEO", video_url=f["media_url"], is_carousel_item="true")
+                    c = self._post("me/media", http_post, media_type="VIDEO", video_url=url_de(f["media_url"]), is_carousel_item="true")
                 else:
-                    c = self._post("me/media", http_post, image_url=f["media_url"], is_carousel_item="true")
+                    c = self._post("me/media", http_post, image_url=url_de(f["media_url"]), is_carousel_item="true")
                 self._esperar_container(c["id"], espera)
                 filhos.append(c["id"])
             if not filhos:
                 raise ErroMeta(400, {"error": {"message": "carrossel sem itens"}})
             cont = self._post("me/media", http_post, media_type="CAROUSEL", children=",".join(filhos[:10]), caption=legenda)
         elif tipo == "VIDEO":
-            cont = self._post("me/media", http_post, media_type="REELS", video_url=origem["media_url"], caption=legenda,
+            cont = self._post("me/media", http_post, media_type="REELS", video_url=url_de(origem["media_url"]), caption=legenda,
                               share_to_feed="true")
         else:
-            cont = self._post("me/media", http_post, image_url=origem["media_url"], caption=legenda)
+            cont = self._post("me/media", http_post, image_url=url_de(origem["media_url"]), caption=legenda)
         self._esperar_container(cont["id"], espera)
         pub = self._post("me/media_publish", http_post, creation_id=cont["id"])
         return str(pub.get("id") or "")
@@ -647,8 +650,28 @@ def responder(conta: str, comentario_id: str, mensagem: str, http: Http | None =
     return {"ok": True, "conta": conta, "comentario_id": comentario_id, "resposta_id": resposta_id}
 
 
+# copia temporaria das midias (1 h) servida em /ig-midia/<chave>, para o Meta baixar de um endereco nosso
+MIDIA_TEMP: dict[str, tuple[bytes, str, float]] = {}
+
+
+def guardar_midia(url: str, base_url: str) -> str:
+    import secrets
+    import httpx
+    agora = time.time()
+    for k in [k for k, v in MIDIA_TEMP.items() if v[2] < agora]:
+        MIDIA_TEMP.pop(k, None)
+    r = httpx.get(url, timeout=120, follow_redirects=True)
+    r.raise_for_status()
+    tipo = r.headers.get("content-type", "application/octet-stream").split(";")[0]
+    ext = ".mp4" if "video" in tipo else ".jpg"
+    chave = secrets.token_urlsafe(16) + ext
+    MIDIA_TEMP[chave] = (r.content, tipo, agora + 3600)
+    return f"{base_url.rstrip('/')}/ig-midia/{chave}"
+
+
 def republicar(origem_id: str, destino: str, legenda: str, origem_conta: str = "contagem",
-               http: Http | None = None, http_post: Http | None = None, espera: float = 5) -> dict:
+               http: Http | None = None, http_post: Http | None = None, espera: float = 5,
+               base_url: str = "") -> dict:
     """Copia um post de uma conta (padrao Contagem) para outra (ex.: BH), com legenda propria.
     Uma vez so por post e destino (tabela ig_republicados)."""
     legenda = (legenda or "").strip()
@@ -670,7 +693,8 @@ def republicar(origem_id: str, destino: str, legenda: str, origem_conta: str = "
         try:
             src = Cliente(token_da_conta(con, origem_conta), http, origem_conta)
             dst = Cliente(token_da_conta(con, destino), http, destino)
-            novo_id = dst.publicar_copia(src.midia_para_copiar(origem_id), legenda, http_post, espera)
+            url_de = (lambda u: guardar_midia(u, base_url)) if base_url else None
+            novo_id = dst.publicar_copia(src.midia_para_copiar(origem_id), legenda, http_post, espera, url_de)
             link = ""
             try:
                 link = dst.get(novo_id, fields="permalink").get("permalink") or ""
